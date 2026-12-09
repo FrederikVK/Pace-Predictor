@@ -75,7 +75,7 @@ def stream_log_until_done(
 
     while process.poll() is None:  # while process is running
         if log_path.exists():
-            with open(log_path, "r") as f:
+            with open(log_path) as f:
                 f.seek(last_pos)
                 new_data = f.read()
                 if new_data:
@@ -86,7 +86,7 @@ def stream_log_until_done(
 
     # Final read after process ends
     if log_path.exists():
-        with open(log_path, "r") as f:
+        with open(log_path) as f:
             buffer = f.read()
             placeholder.code(buffer, language=language)
 

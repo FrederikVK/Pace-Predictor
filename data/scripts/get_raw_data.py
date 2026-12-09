@@ -26,7 +26,7 @@ def read_last_fetch() -> datetime.datetime:
     if not os.path.exists(config.LAST_FETCH_FILE):
         # Return some early default date if no file
         return datetime.datetime(2000, 1, 1)
-    with open(config.LAST_FETCH_FILE, "r") as f:
+    with open(config.LAST_FETCH_FILE) as f:
         ts = f.read().strip()
     return datetime.datetime.strptime(ts, config.DATE_FORMAT)
 

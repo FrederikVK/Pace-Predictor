@@ -1,6 +1,5 @@
 # Base Imports
 import copy
-from typing import Optional
 
 # Third-party Imports
 import mlflow
@@ -31,7 +30,7 @@ def retrain_model_and_predict_by_month(
     pipeline,
     mode: str,
     distance_km: float,
-    avg_heart_rate: Optional[float] = None,
+    avg_heart_rate: float | None = None,
 ):
     pipeline = copy.deepcopy(pipeline)
 

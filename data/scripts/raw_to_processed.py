@@ -46,7 +46,7 @@ def json_to_records(json_path: str) -> pd.DataFrame:
                       Returns empty DataFrame on error.
     """
     try:
-        with open(json_path, "r") as f:
+        with open(json_path) as f:
             record = json.load(f)
         return pd.json_normalize(record)
     except ValueError as e:

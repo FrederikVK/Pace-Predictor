@@ -109,7 +109,9 @@ class Trainer:
                 try:
                     mlflow.log_param("intercept", model.intercept_)
                     for name, coef in zip(
-                        self.pace_predictor_pipeline.feature_names, model.coef_
+                        self.pace_predictor_pipeline.feature_names,
+                        model.coef_,
+                        strict=True,
                     ):
                         mlflow.log_param(f"coef_{name}", coef)
                 except Exception:

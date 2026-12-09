@@ -53,7 +53,9 @@ def get_races():
     races["run_duration"] = (races["run_duration_min"] * 60).apply(
         converters.format_seconds_to_hhmmss
     )
-    races.index = pd.to_datetime(pd.to_datetime(races["startTimeGMT"]).dt.date).values
+    races.index = pd.to_datetime(
+        pd.to_datetime(races["startTimeGMT"]).dt.date
+    ).to_numpy()
 
     # annotate races
     races["Description"] = races["activity_id"].map(ids_anot)

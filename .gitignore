@@ -12,3 +12,8 @@ data/local_db/ml_ready/running.parquet
 
 # Personal planning notes
 plans/
+
+# uv / tooling
+.venv/
+.ruff_cache/
+.pytest_cache/

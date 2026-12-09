@@ -2,6 +2,7 @@
 import datetime
 import os
 import subprocess
+import sys
 
 import numpy as np
 import pandas as pd
@@ -54,11 +55,13 @@ with col1:
 
     if st.button("Run Pipeline"):
         # Run pipeline as subprocess
-        process = subprocess.Popen(
-            ["python", "-u", "-m", "data.main"],  # -u = unbuffered
-            stdout=open(config.LOG_FILE, "a"),
-            stderr=subprocess.STDOUT,
-        )
+        # sys.executable: the same (uv) environment that runs Streamlit
+        with open(config.LOG_FILE, "a") as log_file:
+            process = subprocess.Popen(
+                [sys.executable, "-u", "-m", "data.main"],  # -u = unbuffered
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         log_utils.stream_log_until_done(process=process, log_file=config.LOG_FILE)
 

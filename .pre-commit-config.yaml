@@ -1,20 +1,41 @@
-default_language_version:
-    python: python3.11
+default_install_hook_types: [pre-commit]
 repos:
 -   repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
     -   id: check-added-large-files
+        args: [--maxkb=1000]
     -   id: check-toml
     -   id: check-yaml
-        args:
-        -   --unsafe
+        args: [--unsafe]
+    -   id: check-merge-conflict
+    -   id: detect-private-key
     -   id: end-of-file-fixer
     -   id: trailing-whitespace
--   repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.3
+-   repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.13
     hooks:
-    -   id: ruff
-        args:
-        - --fix
+    -   id: uv-lock  # keeps uv.lock in sync with pyproject.toml
+# Ruff runs from the project environment, so the hook, the editor and the
+# command line all use the version pinned in uv.lock.
+-   repo: local
+    hooks:
+    -   id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --fix
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
     -   id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
+    -   id: pytest
+        name: pytest (fast tests)
+        entry: uv run --frozen pytest -m "not slow"
+        language: system
+        types: [python]          # only runs when a Python file is staged
+        pass_filenames: false    # always runs the whole fast suite
+        require_serial: true

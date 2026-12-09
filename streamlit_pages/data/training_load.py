@@ -7,8 +7,8 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 # Local Imports
-from utils import computers
 from data import config
+from utils import computers
 
 
 @st.cache_data

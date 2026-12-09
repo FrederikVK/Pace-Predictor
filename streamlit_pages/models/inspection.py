@@ -67,11 +67,11 @@ with col2:
 
         for name, val in coefs.drop("intercept").items():
             name = name.split("coef_")[1]
-            name = name.replace("_", "\_")
+            name = name.replace("_", r"\_")
             name = name.replace(".sq", "^2")
-            name = name.replace(".x.", " \cdot ")
+            name = name.replace(".x.", r" \cdot ")
             sign = "+" if val >= 0 else "-"
-            terms.append(f"{sign} {abs(val)} \cdot {name}")
+            terms.append(rf"{sign} {abs(val)} \cdot {name}")
 
         # Insert line breaks after every 2 terms
         for i in range(2, len(terms), 4):
@@ -133,7 +133,7 @@ if model_name != "model_rf":
             data.extend(
                 [
                     {"avg_heart_rate": xi, "fitted_y": yi, "distance": label}
-                    for xi, yi in zip(x, y_hat)
+                    for xi, yi in zip(x, y_hat, strict=True)
                 ]
             )
 
@@ -184,7 +184,7 @@ if model_name != "model_rf":
             data.extend(
                 [
                     {"distance_km": xi, "fitted_y": yi, "avg_heart_rate": hr}
-                    for xi, yi in zip(x, y_hat)
+                    for xi, yi in zip(x, y_hat, strict=True)
                 ]
             )
 
@@ -277,12 +277,12 @@ fitted[bin_config["col_name"]] = pd.cut(
 fitted["color"] = (
     fitted[bin_config["col_name"]]
     .astype(str)
-    .map(dict(zip(bin_config["labels"], bin_config["colors"])))
+    .map(dict(zip(bin_config["labels"], bin_config["colors"], strict=True)))
 )
 
 # Plot
 fig = go.Figure()
-for label, color in zip(bin_config["labels"], bin_config["colors"]):
+for label, color in zip(bin_config["labels"], bin_config["colors"], strict=True):
     group = fitted[fitted[bin_config["col_name"]] == label]
     if not group.empty:
         fig.add_trace(

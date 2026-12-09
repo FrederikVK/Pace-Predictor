@@ -118,9 +118,9 @@ def resample_and_smooth_activites(df: pd.DataFrame):
             .query("speed*3.6 <= 25")  # filter out more than 25km/h
         )
 
-    def resample_and_smooth(
-        df, signals=["distance", "speed", "km_pr_hour", "heart_rate", "altitude"]
-    ):
+    def resample_and_smooth(df, signals=None):
+        if signals is None:
+            signals = ["distance", "speed", "km_pr_hour", "heart_rate", "altitude"]
         id = df["activity_id"].unique()[0]
 
         return (
@@ -147,7 +147,7 @@ def resample_and_smooth_activites(df: pd.DataFrame):
     res = []
     df = clean_data(df)
     tqdm_logger = log_utils.TqdmLogger(config.logger)
-    for id in tqdm(sorted(df["activity_id"].unique()), file=tqdm_logger):
+    for id in tqdm(sorted(df["activity_id"].unique()), file=tqdm_logger):  # noqa: B007 (used in query)
         res.append(resample_and_smooth(df.query("activity_id == @id")))
     res = pd.concat(res)
     return res

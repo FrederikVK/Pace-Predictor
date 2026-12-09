@@ -1,6 +1,7 @@
 # Load environment variables from .env
-from dotenv import load_dotenv
 import os
+
+from dotenv import load_dotenv
 
 # Local Imports
 from utils import log_utils
