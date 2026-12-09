@@ -29,20 +29,27 @@ Project Status: 🚧 In development — working prototype with functioning data 
 
 ## Setup
 
-I work with this project using **GitHub Codespaces**. You can open it directly in Codespaces — the environment will be built automatically using the `.devcontainer/devcontainer.json` file.
+The project uses [uv](https://docs.astral.sh/uv/) for the Python version and dependencies (`pyproject.toml`, `uv.lock`, `.python-version`).
 
-For local Docker usage (optional):
+**GitHub Codespaces:** open the repository in a Codespace. The environment is built automatically from `.devcontainer/devcontainer.json`: uv is installed, dependencies are synced and the pre-commit hooks are installed.
+
+**Locally:** [install uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```bash
-# Clone the repository
 git clone https://github.com/FrederikVK/Pace-Predictor
-cd pace-predictor
+cd Pace-Predictor
+uv sync                       # creates .venv with the pinned Python and dependencies
+uv run pre-commit install     # ruff, lockfile check and fast tests on every commit
+```
 
-# Build the Docker image
-docker build -t pace-predictor .
+### Development
 
-# Run the container
-docker run -it --rm -v $(pwd):/app pace-predictor
+```bash
+uv run ruff check --fix .     # lint
+uv run ruff format .          # format
+uv run pytest                 # all tests
+uv run pytest -m "not slow"   # fast tests only (what pre-commit runs)
+uv add <package>              # add a dependency (uv add --dev for dev tools)
 ```
 
 ## Configuration (Optional)
@@ -55,9 +62,17 @@ GARMIN_PASSWORD=your_pwd_here
 ```
 
 ## How to use
-Spin up streamlit app
+Spin up the Streamlit app:
 
-```streamlit run app.py```
+```bash
+uv run streamlit run app.py
+```
+
+Run the data pipeline from the command line:
+
+```bash
+uv run python -m data.main
+```
 
 ## Examples
 

@@ -32,3 +32,10 @@ repos:
         language: system
         types_or: [python, pyi, jupyter]
         require_serial: true
+    -   id: pytest
+        name: pytest (fast tests)
+        entry: uv run --frozen pytest -m "not slow"
+        language: system
+        types: [python]          # only runs when a Python file is staged
+        pass_filenames: false    # always runs the whole fast suite
+        require_serial: true
