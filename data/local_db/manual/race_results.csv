@@ -1,0 +1,13 @@
+# label: exact = full effort in fair conditions; lower_bound = could have run faster
+# (conditions, pacing, not all-out); exclude = not used. race_distance_km = official distance.
+activity_id,label,race_distance_km,note
+13106337936,exclude,5.0,no annotation; not shown in the app
+16579345006,lower_bound,10.0,Training run: Could have run faster
+16787124784,exact,10.0,TT
+17021330573,exact,10.0,Track TT
+17040830054,lower_bound,21.097,Copenhagen Halfmarathon: Could have run faster
+17158133480,exact,42.195,"Berlin Marathon: full out, but too fast due to GPS errors"
+17448078084,exact,21.097,"Løberen Skovmaren: full out, but very hilly"
+17919944989,lower_bound,5.0,"Herlev run: full out, but snow and ice"
+19940086810,exact,5.0,Track TT
+20809115831,lower_bound,10.0,"TT: Around Svanesøen, a bit muddy"

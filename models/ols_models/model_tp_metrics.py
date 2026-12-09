@@ -10,7 +10,6 @@ from models.utils import helpers
 
 # Local imports
 from models.utils.pipelines import NextStepPredictor, Trainer
-from utils import computers
 
 # Model-specific constants
 FEATURES = [
@@ -39,36 +38,8 @@ class FeatureComputer(BaseEstimator, TransformerMixin):
 
         feat = df.copy()
 
-        # Feature time-frame (all days included)
-        feat["date"] = pd.to_datetime(feat["timestamp"].dt.date)
-        full_index = pd.date_range(feat["date"].min(), feat["date"].max(), freq="D")
-        tss_by_day = (
-            feat.groupby("date")
-            .agg(
-                rTSS=("rTSS", "sum"),
-                EF=("EF", "max"),
-                distance_km=("distance_km", "sum"),
-            )
-            .reindex(full_index)
-            .fillna({"rTSS": 0})
-            .assign(CTL=lambda x: computers.get_ctl(x["rTSS"]))
-            .assign(ATL=lambda x: computers.get_atl(x["rTSS"]))
-            .assign(EF_tl=lambda x: computers.get_atl(x["EF"]))
-            .assign(FORM=lambda x: x["CTL"] - x["ATL"])
-            .assign(
-                Volume=lambda x: x["distance_km"]
-                .fillna(0)
-                .rolling(window=31, min_periods=1)
-                .sum()
-                / 31
-            )
-            .shift(1)  # ensure no future leakage -- rows one level down
-            .reset_index()
-            .rename(columns={"index": "date"})
-        )
-        feat = feat.merge(
-            tss_by_day, on="date", how="left", validate="m:1", suffixes=("", "_tmp")
-        )
+        # CTL, ATL, FORM, Volume and EF_tl come precomputed from the data pipeline
+        # (curated/run_metrics), as known on the morning of each run.
 
         # To ensure no NaN
         if drop_first_n:
@@ -173,7 +144,7 @@ class PacePredictorPipeline:
 def prep_data():
     from data import config
 
-    df = pd.read_parquet(config.ML_READY_TP_METRICS_FILE)
+    df = pd.read_parquet(config.RUN_METRICS)
     df = df.dropna(subset=["avg_heart_rate"])
     df["include"] = True  # include all
     return df

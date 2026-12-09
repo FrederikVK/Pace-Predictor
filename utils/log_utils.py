@@ -18,6 +18,7 @@ def get_logger(name: str, logfile: str, level=logging.INFO):
     if logger.hasHandlers():
         logger.handlers.clear()
 
+    Path(logfile).parent.mkdir(parents=True, exist_ok=True)  # logs/ is gitignored
     file_handler = logging.FileHandler(logfile, mode="w")
     file_handler.setLevel(level)
     file_handler.setFormatter(

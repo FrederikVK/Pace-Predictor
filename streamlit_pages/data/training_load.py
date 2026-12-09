@@ -8,43 +8,15 @@ from plotly.subplots import make_subplots
 
 # Local Imports
 from data import config
-from utils import computers
 
 
 @st.cache_data
-def load_data():
-    df = pd.read_parquet(config.ML_READY_TP_METRICS_FILE)
-    df["date"] = df["timestamp"].dt.date
-    return df
+def load_daily_load():
+    # CTL/ATL/FORM/Volume are computed once in the data pipeline (curated/daily_load)
+    return pd.read_parquet(config.DAILY_LOAD)
 
 
-def get_tss(df):
-    full_index = pd.date_range(df["date"].min(), df["date"].max(), freq="D")
-    return (
-        df.groupby("date")
-        .agg(
-            rTSS=("rTSS", "sum"),
-            distance_km=("distance_km", "sum"),
-        )
-        .reindex(full_index)
-        .fillna({"rTSS": 0})
-        .assign(CTL=lambda x: computers.get_ctl(x["rTSS"]))
-        .assign(ATL=lambda x: computers.get_atl(x["rTSS"]))
-        .assign(FORM=lambda x: x["CTL"] - x["ATL"])
-        .assign(
-            Volume=lambda x: x["distance_km"]
-            .fillna(0)
-            .rolling(window=31, min_periods=1)
-            .sum()
-            / 31
-        )
-        .reset_index()
-        .rename(columns={"index": "date"})
-    )
-
-
-df = load_data()
-tss = get_tss(df)
+tss = load_daily_load()
 
 
 fig = make_subplots(

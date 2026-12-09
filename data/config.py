@@ -1,9 +1,10 @@
-# Load environment variables from .env
+"""Paths, credentials and constants for the data pipeline."""
+
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Local Imports
 from utils import log_utils
 
 load_dotenv(override=True)
@@ -16,26 +17,73 @@ logger = log_utils.get_logger(
 )
 
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
-LAST_FETCH_FILE = "data/local_db/meta/last_fetch.txt"
 
-# Raw data
-RAW_DIR = "data/local_db/raw"
+# --- Layout (see plans/data-prep-polars.md) ---------------------------------
+DB_DIR = Path("data/local_db")
 
-# Processed data
-PROCESSED_DIR = "data/local_db/processed"
-PROCESSED_META_FILE = f"{PROCESSED_DIR}/running_meta.parquet"
-PROCESSED_ACTIVTY_FILE = f"{PROCESSED_DIR}/running.parquet"
+RAW_DIR = DB_DIR / "raw"  # <activity_id>/ FIT + metadata JSON. Private
+RAW_WELLNESS_DIR = RAW_DIR / "wellness"  # <endpoint>/<date>.json. Private
 
-# ML Ready data
-ML_READY_DIR = "data/local_db/ml_ready"
-ML_READY_META_FILE = f"{ML_READY_DIR}/running_meta.parquet"
-ML_READY_ACTIVITY_FILE = f"{ML_READY_DIR}/running.parquet"
-ML_READY_TP_METRICS_FILE = f"{ML_READY_DIR}/running_to_metrics.parquet"
-ML_READY_RESAMPLED_FILE = f"{ML_READY_DIR}/running_resampled.parquet"
+MANUAL_DIR = DB_DIR / "manual"  # hand-edited CSVs
+RACE_RESULTS_CSV = MANUAL_DIR / "race_results.csv"
+THRESHOLD_CSV = MANUAL_DIR / "threshold.csv"
+SESSION_LOG_CSV = MANUAL_DIR / "session_log.csv"
+GARMIN_PREDICTIONS_CSV = MANUAL_DIR / "garmin_predictions.csv"
 
-# Garmin credentials from env
+STAGING_DIR = DB_DIR / "staging"  # parsed raw, all sports. Rebuildable
+STAGING_ACTIVITIES = STAGING_DIR / "activities.parquet"
+STAGING_RECORDS_DIR = STAGING_DIR / "records"  # <activity_id>.parquet
+STAGING_WELLNESS_DIR = STAGING_DIR / "wellness"  # <endpoint>.parquet. Private
+
+DEM_DIR = DB_DIR / "dem"  # elevation model GeoTIFFs. Local only
+
+CURATED_DIR = DB_DIR / "curated"  # what models and the app read
+RUNS = CURATED_DIR / "runs.parquet"
+STREAMS = CURATED_DIR / "streams.parquet"  # original resolution, no GPS
+STREAMS_1S = CURATED_DIR / "streams_1s.parquet"  # local only (large)
+RUN_METRICS = CURATED_DIR / "run_metrics.parquet"
+DAILY_LOAD = CURATED_DIR / "daily_load.parquet"
+BEST_EFFORTS = CURATED_DIR / "best_efforts.parquet"
+STEADY_SEGMENTS = CURATED_DIR / "steady_segments.parquet"
+RACE_RESULTS = CURATED_DIR / "race_results.parquet"
+DAILY_WELLNESS = CURATED_DIR / "daily_wellness.parquet"  # private
+GARMIN_PREDICTIONS = CURATED_DIR / "garmin_predictions.parquet"
+
+STATE_DIR = DB_DIR / "meta"
+LAST_FETCH_FILE = STATE_DIR / "last_fetch.txt"
+WELLNESS_FETCH_FILE = STATE_DIR / "wellness_fetch.json"
+
+# Legacy layout, read once by data/legacy_import.py until the raw backfill is done
+LEGACY_PROCESSED_META = DB_DIR / "processed" / "running_meta.parquet"
+LEGACY_PROCESSED_RECORDS = DB_DIR / "processed" / "running.parquet"
+
+# --- Garmin ------------------------------------------------------------------
 GARMIN_EMAIL = os.getenv("GARMIN_EMAIL")
 GARMIN_PASSWORD = os.getenv("GARMIN_PASSWORD")
+# Login tokens are reused between runs so Garmin isn't asked for a password
+# login every time (it rate-limits by IP). Kept outside the repository.
+GARMIN_TOKENSTORE = os.getenv(
+    "GARMINTOKENS", str(Path("~/.garminconnect").expanduser())
+)
+REQUEST_PAUSE_S = 2.0  # pause between Garmin API requests
+WELLNESS_START_DATE = "2023-12-01"
+WELLNESS_REFETCH_DAYS = 3  # Garmin fills in sleep/HRV after the watch syncs
 
-# Personal (physiological) variables
-FTP = 15 / 3.6  # functional (lactate) threshold pace, 1 hour, 15km/h in m/s
+# --- Activities ----------------------------------------------------------------
+RUNNING_TYPES = ["running", "track_running"]
+
+# --- Personal (physiological) defaults ----------------------------------------
+# Threshold speed over time lives in manual/threshold.csv; this is only the
+# fallback when that file is missing.
+FTP = 15 / 3.6  # threshold speed, m/s
+LTHR = 163  # lactate-threshold HR (bpm), estimate between 10k and half-marathon avg HR
+RESTING_HR = 50  # fallback resting HR (bpm) for hrTSS when wellness data is missing
+
+# --- Stream processing ---------------------------------------------------------
+SEGMENT_GAP_S = 30  # a time gap longer than this splits an activity into segments
+MAX_RUN_SPEED_KMH = 25.0  # samples faster than this are treated as GPS errors
+SMOOTH_WINDOW = "30s"
+BEST_EFFORT_DURATIONS_S = [60, 180, 360, 720, 1200, 2400, 3600]
+STEADY_SEGMENT_S = 180
+STEADY_SKIP_FIRST_S = 8 * 60  # HR lags at the start of a run
+STEADY_MAX_SPEED_CV = 0.06

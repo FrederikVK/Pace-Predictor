@@ -67,7 +67,7 @@ def time_plot(
         time_format = "%Y-%m"
     elif timespan == "week":
         df["time_group"] = pd.to_datetime(
-            df["year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
+            df["iso_year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
             format="%G%V%u",
         )
         time_format = "%Y-W%V"
@@ -124,11 +124,11 @@ def add_year_separators(fig, df, timespan):
         max_date = pd.to_datetime(df[["year", "month"]].assign(day=1)).max()
     elif timespan == "week":
         min_date = pd.to_datetime(
-            df["year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
+            df["iso_year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
             format="%G%V%u",
         ).min()
         max_date = pd.to_datetime(
-            df["year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
+            df["iso_year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
             format="%G%V%u",
         ).max()
     elif timespan == "day":
@@ -161,17 +161,37 @@ def add_year_separators(fig, df, timespan):
 
 @st.cache_data
 def load_data():
-    derived = pd.read_parquet(config.ML_READY_TP_METRICS_FILE)
+    derived = pd.read_parquet(config.RUN_METRICS)
     derived["normalized_speed"] = (
         derived["normalized_speed"] * 3.6
     )  # convert m/s to km/h
-    derived["year"] = derived["timestamp"].dt.year
-    derived["month"] = derived["timestamp"].dt.month
-    derived["week"] = derived["timestamp"].dt.isocalendar().week
 
-    raw = pd.read_parquet(config.ML_READY_META_FILE)
+    raw = (
+        pd.read_parquet(config.RUNS)
+        .query("usable")
+        .rename(
+            columns={
+                "elevation_gain": "elevationGain",
+                "avg_hr": "averageHR",
+                "max_hr": "maxHR",
+                "avg_speed_kmh": "average_km_pr_hour",
+                "start_time_gmt": "startTimeGMT",
+            }
+        )
+    )
     raw["timestamp"] = raw["startTimeGMT"]
-    return raw, derived
+    return _add_time_parts(raw), _add_time_parts(derived)
+
+
+def _add_time_parts(df):
+    iso = df["timestamp"].dt.isocalendar()
+    # weeks are grouped by ISO year + ISO week (%G%V), months by calendar year
+    return df.assign(
+        year=df["timestamp"].dt.year,
+        month=df["timestamp"].dt.month,
+        iso_year=iso.year,
+        week=iso.week,
+    )
 
 
 raw, derived = load_data()

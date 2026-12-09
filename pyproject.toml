@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     # Data extraction
-    "garminconnect==0.2.28",
+    "garminconnect==0.3.2",
     "fitparse==1.2.0",
     # Data work
     "pandas==2.3.1",
@@ -21,6 +21,8 @@ dependencies = [
     # Other
     "python-dotenv==1.1.1",
     "tqdm==4.67.1",
+    "polars>=2.2,<3",
+    "rasterio>=1.4.4",
 ]
 
 [dependency-groups]

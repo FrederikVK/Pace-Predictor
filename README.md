@@ -71,8 +71,24 @@ uv run streamlit run app.py
 Run the data pipeline from the command line:
 
 ```bash
-uv run python -m data.main
+uv run python -m data.main                 # fetch new activities + wellness, stage, curate
+uv run python -m data.main --skip-fetch    # rebuild from what is on disk
+uv run python -m data.main --only curate   # rebuild the curated tables only (seconds)
+uv run python -m data.main --backfill 2023-12-01 --max-downloads 100   # re-download, in chunks
 ```
+
+### Data layout
+All data lives in `data/local_db/` and is processed with Polars (lazy where it pays off):
+
+| Layer | Contents | In git |
+|---|---|---|
+| `raw/` | Garmin downloads as received: one folder per activity (FIT + metadata), `wellness/<endpoint>/<date>.json` | no (private) |
+| `staging/` | one Parquet file of records per activity (incl. GPS), plus `activities.parquet` | no (rebuilt from `raw/`) |
+| `curated/` | analysis tables, rebuilt in full on every run: `runs`, `streams` (original resolution), `streams_1s`, `run_metrics`, `daily_load`, `best_efforts`, `steady_segments`, `race_results`, `daily_wellness`, `garmin_predictions` | yes, except `streams_1s` (large) and `daily_wellness` (health data) |
+| `manual/` | hand-edited CSVs: `race_results.csv` (race labels), `threshold.csv`, `garmin_predictions.csv`, `session_log.csv` | yes |
+| `dem/` | elevation-model GeoTIFFs, downloaded separately (optional) | no |
+
+Training load (CTL, ATL, FORM) is computed once in the pipeline and stored per run as known on the morning of that run, so the models no longer compute it.
 
 ## Examples
 
