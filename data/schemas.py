@@ -131,6 +131,7 @@ RUN_METRICS = pl.Schema(
         "EF_tl": pl.Float64,
         "CTL_all": pl.Float64,  # including hrTSS from other sports
         "ATL_all": pl.Float64,
+        "burn_in": pl.Boolean,  # within the first 90 days: load history incomplete
     }
 )
 

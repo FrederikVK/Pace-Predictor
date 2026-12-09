@@ -30,6 +30,20 @@ def find_month_end_label_ids(df, start="2024-02-28", end=None, date_col="timesta
 
 
 LABEL_START_OFFSET = pd.Timedelta(days=7 * 6 + 1)
+MIN_TRAIN_RUNS = 50
+
+
+def first_cutoff(df, min_runs=MIN_TRAIN_RUNS, date_col="timestamp") -> str:
+    """Last day of the first month with at least `min_runs` runs after burn-in.
+
+    Earlier month-ends would leave too few training rows once burn-in runs are
+    dropped.
+    """
+    after = df.loc[~df["burn_in"], date_col].sort_values()
+    if len(after) < min_runs:
+        raise ValueError(f"only {len(after)} runs after burn-in, need {min_runs}")
+    first = after.iloc[min_runs - 1]
+    return str((first + pd.offsets.MonthEnd(0)).date())
 
 
 def add_label_id_to_df(df, start_offset=LABEL_START_OFFSET):

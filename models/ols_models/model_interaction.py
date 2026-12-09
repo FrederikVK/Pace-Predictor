@@ -33,7 +33,7 @@ class FeatureComputer(BaseEstimator, TransformerMixin):
         self.is_fitted_ = True
         return self
 
-    def transform(self, df, drop_first_n: int | None = 50):
+    def transform(self, df, drop_burn_in: bool = True):
         check_is_fitted(self, "is_fitted_")
 
         feat = df.copy()
@@ -41,9 +41,9 @@ class FeatureComputer(BaseEstimator, TransformerMixin):
         # CTL, ATL, FORM, Volume and EF_tl come precomputed from the data pipeline
         # (curated/run_metrics), as known on the morning of each run.
 
-        # To ensure no NaN
-        if drop_first_n:
-            feat = feat.iloc[drop_first_n:].copy()
+        # Runs in the first 90 days have incomplete training-load history
+        if drop_burn_in:
+            feat = feat[~feat["burn_in"]].copy()
 
         # new features
         feat["avg_heart_rate_sq"] = feat["avg_heart_rate"] ** 2
@@ -60,7 +60,9 @@ class PacePredictorPipeline:
     def __init__(self, df, feature_names):
         self.df = helpers.add_label_id_to_df(df)
         self.max_label_id = self.df["label_id"].max()
-        self.month_end_runs = helpers.find_month_end_label_ids(self.df.query("include"))
+        self.month_end_runs = helpers.find_month_end_label_ids(
+            self.df.query("include"), start=helpers.first_cutoff(self.df)
+        )
         self.label_ids = list(self.month_end_runs.keys())
         self.pipelines = {}
         self.label_id = None

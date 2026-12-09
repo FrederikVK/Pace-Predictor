@@ -185,7 +185,8 @@ def add_morning_load(metrics: pl.DataFrame, load: pl.DataFrame) -> pl.DataFrame:
         CTL_all=pl.col("CTL_all"),
         ATL_all=pl.col("ATL_all"),
     )
-    form = load.select("date", "FORM")  # already yesterday's CTL - ATL
+    # FORM is already yesterday's CTL - ATL; burn_in is a property of the day
+    form = load.select("date", "FORM", "burn_in")
     return metrics.join(prev, on="date", how="left", maintain_order="left").join(
         form, on="date", how="left", maintain_order="left"
     )
