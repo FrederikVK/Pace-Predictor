@@ -56,7 +56,7 @@ def run_metrics(
     streams_1s: pl.DataFrame, runs: pl.DataFrame, thresholds: pl.DataFrame
 ) -> pl.DataFrame:
     usable = runs.filter("usable").select(
-        "activity_id", "date", "start_time_gmt", "hr_source"
+        "activity_id", "date", "start_time_gmt", "hr_source", "session_id"
     )
     per_run = (
         streams_1s.lazy()
@@ -96,6 +96,34 @@ def run_metrics(
         )
     )
     return df
+
+
+def add_session_roles(m: pl.DataFrame) -> pl.DataFrame:
+    """Role of each run in its session, and rTSS of earlier runs the same day.
+
+    main: IF within SESSION_MAIN_IF_GAP of the reference, the most intense run
+    with rTSS >= SESSION_MAIN_SHARE x the session's highest (so a substantial run
+    is always main, and short hard reps are too). Other runs before the first
+    main part are warm-ups, after the last one cool-downs, in between recovery.
+    A single-run session is main.
+    """
+    candidate = pl.col("rTSS") >= config.SESSION_MAIN_SHARE * pl.col("rTSS").max().over(
+        "session_id"
+    )
+    ref_if = pl.col("IF").filter(candidate).max().over("session_id")
+    is_main = pl.col("IF") >= ref_if - config.SESSION_MAIN_IF_GAP
+    first_main = pl.col("timestamp").filter(is_main).min().over("session_id")
+    last_main = pl.col("timestamp").filter(is_main).max().over("session_id")
+    return m.sort("timestamp").with_columns(
+        role=pl.when(is_main)
+        .then(pl.lit("main"))
+        .when(pl.col("timestamp") < first_main)
+        .then(pl.lit("warmup"))
+        .when(pl.col("timestamp") > last_main)
+        .then(pl.lit("cooldown"))
+        .otherwise(pl.lit("recovery")),
+        load_today_before=pl.col("rTSS").cum_sum().over("date") - pl.col("rTSS"),
+    )
 
 
 def other_sports_hrtss(
@@ -195,7 +223,7 @@ def add_morning_load(metrics: pl.DataFrame, load: pl.DataFrame) -> pl.DataFrame:
 def build(
     streams_1s, runs, activities, thresholds, resting_hr=None
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    m = run_metrics(streams_1s, runs, thresholds)
+    m = add_session_roles(run_metrics(streams_1s, runs, thresholds))
     load = daily_load(m, other_sports_hrtss(activities, resting_hr))
     m = add_morning_load(m, load)
     return (

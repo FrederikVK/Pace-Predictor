@@ -66,6 +66,8 @@ RUNS = pl.Schema(
         "implausible_speed": pl.Boolean,
         "hr_missing": pl.Boolean,
         "hr_dropout": pl.Boolean,
+        "session_id": pl.Int64,  # activity_id of the session's first run
+        "session_part": pl.Int32,  # 1, 2, ... within the session
         "usable": pl.Boolean,
         "source": pl.String,
     }
@@ -123,6 +125,9 @@ RUN_METRICS = pl.Schema(
         "VI": pl.Float64,
         "hr_source": pl.String,
         "grade_adjusted": pl.Boolean,
+        "session_id": pl.Int64,
+        "role": pl.String,  # main | warmup | cooldown | recovery (within session)
+        "load_today_before": pl.Float64,  # rTSS of earlier runs the same day
         # Training history as of the morning of the run (previous day's values)
         "CTL": pl.Float64,
         "ATL": pl.Float64,

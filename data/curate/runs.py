@@ -91,4 +91,32 @@ def build_runs(
             ).is_not_null(),  # has at least a minute of stream data
         )
     )
-    return schemas.conform(df, schemas.RUNS).sort("start_time_gmt")
+    return schemas.conform(assign_sessions(df), schemas.RUNS).sort("start_time_gmt")
+
+
+def assign_sessions(runs: pl.DataFrame) -> pl.DataFrame:
+    """Group runs less than SESSION_GAP_S apart into sessions.
+
+    All running activities count (also sub-1 km warm-ups), so a short jog between
+    two parts doesn't split the session.
+    """
+    end = pl.col("start_time_gmt") + pl.duration(
+        milliseconds=(pl.col("duration_s").fill_null(0) * 1000).cast(pl.Int64)
+    )
+    return (
+        runs.sort("start_time_gmt")
+        .with_columns(
+            _gap_s=(pl.col("start_time_gmt") - end.shift(1)).dt.total_seconds()
+        )
+        .with_columns(
+            session_id=pl.when(
+                pl.col("_gap_s").is_null() | (pl.col("_gap_s") > config.SESSION_GAP_S)
+            )
+            .then(pl.col("activity_id"))
+            .forward_fill()
+        )
+        .with_columns(
+            session_part=(pl.int_range(pl.len()).over("session_id") + 1).cast(pl.Int32)
+        )
+        .drop("_gap_s")
+    )

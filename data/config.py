@@ -87,3 +87,14 @@ BEST_EFFORT_DURATIONS_S = [60, 180, 360, 720, 1200, 2400, 3600]
 STEADY_SEGMENT_S = 180
 STEADY_SKIP_FIRST_S = 8 * 60  # HR lags at the start of a run
 STEADY_MAX_SPEED_CV = 0.06
+
+# --- Sessions ------------------------------------------------------------------
+# Runs less than this apart (end of one to start of the next) are one session,
+# e.g. warm-up, intervals and cool-down saved as separate activities.
+SESSION_GAP_S = 30 * 60
+# A run is a main part of its session if its IF is within SESSION_MAIN_IF_GAP of
+# the reference: the most intense run with rTSS >= SESSION_MAIN_SHARE of the
+# session's highest. Short hard reps count as main; warm-ups/cool-downs run
+# ~0.1-0.2 IF below the main part.
+SESSION_MAIN_SHARE = 0.5
+SESSION_MAIN_IF_GAP = 0.10

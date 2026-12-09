@@ -149,6 +149,8 @@ def prep_data():
     from data import config
 
     df = pd.read_parquet(config.RUN_METRICS)
+    # warm-ups, cool-downs and recovery jogs aren't efforts at their own HR
+    df = df[df["role"] == "main"]
     df = df.dropna(subset=["avg_heart_rate"])
     df["include"] = True  # include all
     return df
