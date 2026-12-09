@@ -44,7 +44,7 @@ def pace_plot(model_pred, races, title):
     for col in model_pred.columns:
         hover_texts = []
         for idx, speed in model_pred[col].items():
-            distance = distances.get(col, None)
+            distance = distances.get(col)
 
             if distance is not None and speed > 0:
                 duration_seconds = (distance / speed) * 3600
@@ -87,7 +87,7 @@ def pace_plot(model_pred, races, title):
         for idx, row in filtered.iterrows():
             speed = row["average_km_pr_hour"]
             hr = row["averageHR"]
-            distance = distances.get(run_type, None)
+            distance = distances.get(run_type)
 
             if distance is not None and speed > 0:
                 duration_seconds = (distance / speed) * 3600

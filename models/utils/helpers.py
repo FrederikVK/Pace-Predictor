@@ -1,19 +1,18 @@
 from datetime import datetime
-from typing import Union
 
 import numpy as np
 import pandas as pd
 
 
-def find_month_end_label_ids(
-    df, start="2024-02-28", end=str(datetime.today().date()), date_col="timestamp"
-):
+def find_month_end_label_ids(df, start="2024-02-28", end=None, date_col="timestamp"):
     """
     Find the label_id for each month-end run between start and end dates (include end date).
 
     Returns:
         dict: {label_id: month_end_date}
     """
+    if end is None:
+        end = str(datetime.today().date())
     month_ends = pd.date_range(
         start=pd.to_datetime(start), end=pd.to_datetime(end), freq="ME"
     )
@@ -30,7 +29,10 @@ def find_month_end_label_ids(
     return month_end_runs
 
 
-def add_label_id_to_df(df, start_offset=pd.Timedelta(days=7 * 6 + 1)):
+LABEL_START_OFFSET = pd.Timedelta(days=7 * 6 + 1)
+
+
+def add_label_id_to_df(df, start_offset=LABEL_START_OFFSET):
     df = df.copy()
     start_dt = df["timestamp"].min() + start_offset
     df["label_id"] = 0
@@ -94,7 +96,7 @@ def infer_VI(
     return 1.0
 
 
-def convert_pred_to_float(pred: Union[float, np.ndarray, pd.Series]):
+def convert_pred_to_float(pred: float | np.ndarray | pd.Series):
     if isinstance(pred, pd.Series):
         return float(pred.iloc[0])
     elif isinstance(pred, np.ndarray):

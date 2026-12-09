@@ -1,6 +1,3 @@
-# Base imports
-from typing import Optional
-
 # Third-party imports
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -37,7 +34,7 @@ class FeatureComputer(BaseEstimator, TransformerMixin):
         self.is_fitted_ = True
         return self
 
-    def transform(self, df, drop_first_n: Optional[int] = 50):
+    def transform(self, df, drop_first_n: int | None = 50):
         check_is_fitted(self, "is_fitted_")
 
         feat = df.copy()
@@ -116,7 +113,7 @@ class PacePredictorPipeline:
         self,
         distance_km: float,
         mode: str,
-        avg_heart_rate: Optional[float] = None,
+        avg_heart_rate: float | None = None,
     ):
         features = self.next_step_pred_pipeline.feature_pipeline.transform(
             self.df.query("label_id <= @self.label_id")
@@ -165,7 +162,7 @@ class PacePredictorPipeline:
         self,
         distance_km: float,
         mode: str,
-        avg_heart_rate: Optional[float] = None,
+        avg_heart_rate: float | None = None,
     ) -> float:
         X = self.prep_input(
             distance_km=distance_km, mode=mode, avg_heart_rate=avg_heart_rate

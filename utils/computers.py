@@ -3,7 +3,7 @@ import pandas as pd
 
 def get_tl(s, tc):
     input_with_zero = pd.concat([pd.Series([0.0]), s], ignore_index=True)
-    return input_with_zero.ewm(alpha=1 / tc, adjust=False).mean().values[1:]
+    return input_with_zero.ewm(alpha=1 / tc, adjust=False).mean().to_numpy()[1:]
 
 
 def get_ctl(s):
