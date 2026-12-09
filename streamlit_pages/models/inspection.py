@@ -2,9 +2,9 @@
 # Third-party Imports
 import mlflow
 import numpy as np
-import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
 # Local Imports
@@ -14,27 +14,24 @@ from models import config
 def load_model(model_name):
     # Load the latest version of the registered model from MLflow Model Registry
     pipeline = mlflow.sklearn.load_model(f"models:/{model_name}/latest")  # type: ignore
-    coef = pd.read_parquet(f"{config.MODEL_OUTPUT_DIR}{model_name}_coef.parquet")
-    fitted = pd.read_parquet(
+    coef = pl.read_parquet(f"{config.MODEL_OUTPUT_DIR}{model_name}_coef.parquet")
+    fitted = pl.read_parquet(
         f"{config.MODEL_OUTPUT_DIR}{model_name}_fitted_values.parquet"
+    ).with_columns(residuals=pl.col("y_pred") - pl.col("y_test"))
+
+    coef = coef.select(
+        [x for x in coef.columns if x.startswith(("coef_", "intercept"))]
     )
 
-    coef_cols = [
-        x for x in coef.columns if x.startswith("coef_") or x.startswith("intercept")
-    ]
-    coef = coef[coef_cols].copy()
-
-    fitted["residuals"] = fitted["y_pred"] - fitted["y_test"]
-
-    features = pipeline.next_step_pred_pipeline.feature_pipeline.transform(pipeline.df)  # type: ignore
-    features["timestamp"] = features["activity_id"].map(
-        pipeline.df.set_index("activity_id")["timestamp"]  # type: ignore
+    features = pipeline.next_step_pred_pipeline.feature_pipeline.transform(  # type: ignore
+        pipeline.df  # type: ignore
+    ).join(
+        pipeline.df.select("activity_id", "timestamp"),  # type: ignore
+        on="activity_id",
+        how="left",
     )
-    fitted = (
-        fitted.reset_index()
-        .merge(features, on="timestamp", validate="1:1", how="left")
-        .set_index("timestamp")
-        .sort_index()
+    fitted = fitted.join(features, on="timestamp", how="left", validate="1:1").sort(
+        "timestamp"
     )
 
     return {
@@ -59,13 +56,19 @@ with col2:
     """
     )
     try:
-        coefs = res["coef"].iloc[-1:].astype(float).round(4).squeeze()  # Series
+        # last cut-off's coefficients: {name: value}
+        coefs = {
+            k: round(float(v), 4)
+            for k, v in res["coef"].tail(1).row(0, named=True).items()
+        }
 
         val = coefs["intercept"]
         sign = "+" if val >= 0 else "-"
         terms = [f"{sign} {abs(val)}"]  # intercept
 
-        for name, val in coefs.drop("intercept").items():
+        for name, val in coefs.items():
+            if name == "intercept":
+                continue
             name = name.split("coef_")[1]
             name = name.replace("_", r"\_")
             name = name.replace(".sq", "^2")
@@ -94,7 +97,7 @@ if model_name != "model_rf":
     options = ["avg_heart_rate", "EF_tl", "distance_km", "CTL", "Volume", "FORM"]
 
     def check_in_index(var):
-        return bool(coefs.index.str.contains(var).any())
+        return any(var in name for name in coefs)
 
     # Side-by-side layout
     col1, col2 = st.columns([1, 6])
@@ -137,7 +140,7 @@ if model_name != "model_rf":
                 ]
             )
 
-        df_plot = pd.DataFrame(data)
+        df_plot = pl.DataFrame(data)
         labels = {
             "avg_heart_rate": "Avg Heart Rate (bpm)",
             "fitted_y": "Fitted y",
@@ -159,7 +162,7 @@ if model_name != "model_rf":
         coef = coefs.get(f"coef_{var}", 0)
         y_hat = coef * x
 
-        df_plot = pd.DataFrame({var: x, "fitted_y": y_hat})
+        df_plot = pl.DataFrame({var: x, "fitted_y": y_hat})
         labels = {var: var, "fitted_y": "Fitted y"}
         fig = plot_line(
             df_plot,
@@ -188,7 +191,7 @@ if model_name != "model_rf":
                 ]
             )
 
-        df_plot = pd.DataFrame(data)
+        df_plot = pl.DataFrame(data)
         labels = {
             "distance_km": "Distance (km)",
             "fitted_y": "Fitted y",
@@ -221,16 +224,20 @@ cols = [
     ("y_test", "y_test", 2),
 ]
 
-parts = [
-    f"{label}: " + fitted[col].round(decimals).astype(str)
-    for label, col, decimals in cols
-    if col in fitted.columns
-]
-
 st.title("Residual Plot")
 
 # Combine hover info
-fitted["hover_text"] = pd.DataFrame(parts).T.agg("<br>".join, axis=1)
+fitted = fitted.with_columns(
+    hover_text=pl.concat_str(
+        [
+            pl.lit(f"{label}: ") + pl.col(col).round(decimals).cast(pl.String)
+            for label, col, decimals in cols
+            if col in fitted.columns
+        ],
+        separator="<br>",
+        ignore_nulls=True,
+    )
+)
 
 # Define bins and colors
 bin_config_all = {
@@ -265,29 +272,26 @@ bin_choice = st.radio("Choose bin type", available_bins, index=0)
 
 bin_config = bin_config_all[bin_choice]
 
-# Create the bin column
-fitted[bin_config["col_name"]] = pd.cut(
-    fitted[bin_config["source_col"]],
-    bins=bin_config["bins"],
-    labels=bin_config["labels"],
-    right=False,
-)
-
-# Map colors
-fitted["color"] = (
-    fitted[bin_config["col_name"]]
-    .astype(str)
-    .map(dict(zip(bin_config["labels"], bin_config["colors"], strict=True)))
+# Create the bin column (left-closed bins, like [a, b))
+fitted = fitted.with_columns(
+    pl.col(bin_config["source_col"])
+    .cut(
+        bin_config["bins"][1:-1],
+        labels=bin_config["labels"],
+        left_closed=True,
+    )
+    .cast(pl.String)
+    .alias(bin_config["col_name"])
 )
 
 # Plot
 fig = go.Figure()
 for label, color in zip(bin_config["labels"], bin_config["colors"], strict=True):
-    group = fitted[fitted[bin_config["col_name"]] == label]
-    if not group.empty:
+    group = fitted.filter(pl.col(bin_config["col_name"]) == label)
+    if group.height:
         fig.add_trace(
             go.Scatter(
-                x=group.index,
+                x=group["timestamp"],
                 y=group["residuals"],
                 mode="markers",
                 marker=dict(color=color, size=10),

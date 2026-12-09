@@ -1,19 +1,19 @@
-# Base Imports
-import pandas as pd
-
 # Third-party Imports
+import datetime as dt
+
 import plotly.express as px
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
 # Local Imports
 from data import config
 
 
-def histogram(df: pd.DataFrame, metric: str, bins: int = 30):
+def histogram(df: pl.DataFrame, metric: str, bins: int = 30):
     """Plot an interactive histogram showing counts using Plotly."""
-    data = df[metric].dropna()
-    if data.empty:
+    data = df[metric].drop_nulls().drop_nans()
+    if data.is_empty():
         raise ValueError(f"No valid data in column '{metric}' to plot.")
 
     # Plot histogram with counts (not density)
@@ -42,7 +42,7 @@ def histogram(df: pd.DataFrame, metric: str, bins: int = 30):
 
 
 def time_plot(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     metric: str,
     timespan: str,
 ):
@@ -61,30 +61,15 @@ def time_plot(
     else:
         kind = "bar"
 
-    # Create time grouping column
-    if timespan == "month":
-        df["time_group"] = pd.to_datetime(df[["year", "month"]].assign(day=1))
-        time_format = "%Y-%m"
-    elif timespan == "week":
-        df["time_group"] = pd.to_datetime(
-            df["iso_year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
-            format="%G%V%u",
-        )
-        time_format = "%Y-W%V"
-    elif timespan == "day":
-        df["time_group"] = pd.to_datetime(df["timestamp"])
-        time_format = "%Y-%m-%d"
-    else:
-        raise ValueError("Invalid timespan. Choose 'week', 'month', or 'day'.")
-
+    # Group per run (day), ISO week (starting Monday) or calendar month
+    df = df.with_columns(time_group=_time_group(timespan))
+    time_format = TIME_FORMATS[timespan]
     grouped = (
-        df.groupby("time_group")[metric]
-        .agg(func)
-        .reset_index()
-        .sort_values("time_group")
+        df.group_by("time_group")
+        .agg(getattr(pl.col(metric), func)())
+        .sort("time_group")
+        .with_columns(label=pl.col("time_group").dt.strftime(time_format))
     )
-
-    grouped["label"] = grouped["time_group"].dt.strftime(time_format)
 
     # Plot
     if kind == "bar":
@@ -106,7 +91,7 @@ def time_plot(
 
     fig.update_traces(
         hovertemplate="<b>%{customdata[0]}</b><br>" + metric + ": %{y}<extra></extra>",
-        customdata=grouped[["label"]].values,
+        customdata=grouped.select("label").to_numpy(),
     )
 
     fig.update_layout(
@@ -118,29 +103,28 @@ def time_plot(
     return fig
 
 
-def add_year_separators(fig, df, timespan):
+TIME_FORMATS = {"day": "%Y-%m-%d", "week": "%Y-W%V", "month": "%Y-%m"}
+
+
+def _time_group(timespan: str) -> pl.Expr:
+    ts = pl.col("timestamp")
+    if timespan == "day":
+        return ts
+    if timespan == "week":
+        return ts.dt.truncate("1w")  # Monday of the ISO week
     if timespan == "month":
-        min_date = pd.to_datetime(df[["year", "month"]].assign(day=1)).min()
-        max_date = pd.to_datetime(df[["year", "month"]].assign(day=1)).max()
-    elif timespan == "week":
-        min_date = pd.to_datetime(
-            df["iso_year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
-            format="%G%V%u",
-        ).min()
-        max_date = pd.to_datetime(
-            df["iso_year"].astype(str) + df["week"].astype(str).str.zfill(2) + "1",
-            format="%G%V%u",
-        ).max()
-    elif timespan == "day":
-        min_date = pd.to_datetime(df["timestamp"]).min()
-        max_date = pd.to_datetime(df["timestamp"]).max()
-    else:
-        raise ValueError("Invalid timespan. Choose 'week', 'month', or 'day'.")
+        return ts.dt.truncate("1mo")
+    raise ValueError("Invalid timespan. Choose 'week', 'month', or 'day'.")
+
+
+def add_year_separators(fig, df, timespan):
+    groups = df.select(_time_group(timespan))[:, 0]
+    min_date, max_date = groups.min(), groups.max()
 
     years = range(min_date.year, max_date.year + 1)
     shapes = []
     for year in years:
-        x_pos = pd.to_datetime(f"{year}-01-01")
+        x_pos = dt.datetime(year, 1, 1)
         if min_date <= x_pos <= max_date:
             shapes.append(
                 dict(
@@ -161,16 +145,14 @@ def add_year_separators(fig, df, timespan):
 
 @st.cache_data
 def load_data():
-    derived = pd.read_parquet(config.RUN_METRICS)
-    derived["normalized_speed"] = (
-        derived["normalized_speed"] * 3.6
-    )  # convert m/s to km/h
-
+    derived = pl.read_parquet(config.RUN_METRICS).with_columns(
+        pl.col("normalized_speed") * 3.6  # m/s to km/h
+    )
     raw = (
-        pd.read_parquet(config.RUNS)
-        .query("usable")
+        pl.read_parquet(config.RUNS)
+        .filter("usable")
         .rename(
-            columns={
+            {
                 "elevation_gain": "elevationGain",
                 "avg_hr": "averageHR",
                 "max_hr": "maxHR",
@@ -178,20 +160,9 @@ def load_data():
                 "start_time_gmt": "startTimeGMT",
             }
         )
+        .with_columns(timestamp=pl.col("startTimeGMT"))
     )
-    raw["timestamp"] = raw["startTimeGMT"]
-    return _add_time_parts(raw), _add_time_parts(derived)
-
-
-def _add_time_parts(df):
-    iso = df["timestamp"].dt.isocalendar()
-    # weeks are grouped by ISO year + ISO week (%G%V), months by calendar year
-    return df.assign(
-        year=df["timestamp"].dt.year,
-        month=df["timestamp"].dt.month,
-        iso_year=iso.year,
-        week=iso.week,
-    )
+    return raw, derived
 
 
 raw, derived = load_data()

@@ -1,23 +1,22 @@
-# Base Imports
-# Third-party Imports
 import mlflow
-import pandas as pd
+import numpy as np
+import polars as pl
 from mlflow.models.signature import infer_signature
 from sklearn.base import BaseEstimator, RegressorMixin
 from tqdm import tqdm
 
 from models import config
-
-# Local Imports
 from models.utils import helpers
 from utils import log_utils
 
 
 class NextStepPredictor(BaseEstimator, RegressorMixin):
     """
-    This step makes next step prediction for a given model.
-    It will fit the model on all data up to the current label_id,
-    and then predict the next step based on the current optimal race features
+    Next step prediction for a given model: fit on all runs before the current
+    label_id, then predict from the current optimal race features.
+
+    Features are passed to the model as arrays in `feature_names` order
+    (scikit-learn doesn't check column names of a Polars frame).
     """
 
     def __init__(
@@ -25,6 +24,7 @@ class NextStepPredictor(BaseEstimator, RegressorMixin):
         feature_pipeline,
         model,
         label_id,
+        feature_names,
         label_id_col="label_id",
         target_col="avg_speed_km_pr_hour",
         weight_col=None,
@@ -32,52 +32,47 @@ class NextStepPredictor(BaseEstimator, RegressorMixin):
         self.feature_pipeline = feature_pipeline
         self.model = model
         self.label_id = label_id
+        self.feature_names = feature_names
         self.label_id_col = label_id_col
         self.target_col = target_col
         self.weight_col = weight_col
 
-    def fit(self, df):
-        train = df.query(f"{self.label_id_col} < @self.label_id").copy()
-        train = self.feature_pipeline.fit_transform(train)
+    def _X(self, features: pl.DataFrame) -> np.ndarray:
+        return features.select(self.feature_names).to_numpy()
 
-        act_ids = set(train["activity_id"]).intersection(  # noqa
-            df.query("include")["activity_id"]
+    def fit(self, df: pl.DataFrame):
+        train = self.feature_pipeline.fit_transform(
+            df.filter(pl.col(self.label_id_col) < self.label_id)
+        ).join(
+            df.filter("include").select("activity_id", self.target_col),
+            on="activity_id",
+            how="inner",
+            maintain_order="left",
         )
-
-        y_train = df.query("activity_id in @act_ids")[self.target_col].sort_index()
-        X_train = (
-            train.query("activity_id in @act_ids")
-            .sort_index()
-            .drop(columns=["activity_id"], errors="ignore")
+        weights = train[self.weight_col].to_numpy() if self.weight_col else None
+        self.model.fit(
+            self._X(train), train[self.target_col].to_numpy(), sample_weight=weights
         )
-
-        if self.weight_col is None:
-            self.model.fit(
-                X_train.drop(columns=[self.weight_col], errors="ignore"), y_train
-            )
-        else:
-            self.model.fit(
-                X_train.drop(columns=[self.weight_col], errors="ignore"),
-                y_train,
-                sample_weight=X_train[self.weight_col],
-            )
-
         return self
 
-    def predict(self, df) -> float:
-        """
-        Next step prediction based on the current label_id and the optimal race features.
-        """
-        test = df.query(f"{self.label_id_col} <= @self.label_id").copy()
-        test = self.feature_pipeline.transform(test).iloc[-1:]
-        X_test = test.drop(columns=["activity_id", self.weight_col], errors="ignore")
-        return helpers.convert_pred_to_float(self.model.predict(X_test))
+    def predict(self, df: pl.DataFrame) -> float:
+        """Next step prediction from the features of the last run up to label_id."""
+        test = self.feature_pipeline.transform(
+            df.filter(pl.col(self.label_id_col) <= self.label_id)
+        ).tail(1)
+        return helpers.convert_pred_to_float(self.model.predict(self._X(test)))
 
-    def predict_in_sample(self, df) -> pd.Series:
-        X = self.feature_pipeline.transform(df)
-        idx = df.query("activity_id in @X['activity_id']")["timestamp"]
-        X = X.drop(columns=["activity_id", self.weight_col], errors="ignore")
-        return pd.Series(self.model.predict(X), index=idx)
+    def predict_in_sample(self, df: pl.DataFrame) -> pl.DataFrame:
+        """Fitted values per run: timestamp, y_pred."""
+        X = self.feature_pipeline.transform(df).join(
+            df.select("activity_id", "timestamp"),
+            on="activity_id",
+            how="left",
+            maintain_order="left",
+        )
+        return X.select("timestamp").with_columns(
+            y_pred=pl.Series(self.model.predict(self._X(X)))
+        )
 
 
 class Trainer:
@@ -91,7 +86,7 @@ class Trainer:
         self.label_ids = pace_predictor_pipeline.label_ids
         self.month_end_runs = pace_predictor_pipeline.month_end_runs
 
-    def train(self, df: pd.DataFrame):
+    def train(self, df: pl.DataFrame):
         mlflow.set_experiment(self.model_name)
 
         tqdm_logger = log_utils.TqdmLogger(config.logger)
@@ -157,22 +152,27 @@ class Trainer:
                 # If last model
                 if label_id == self.label_ids[-1]:
                     # fitted values - in sample
-                    df_sub = df.query("include")
-                    y_test = df_sub.set_index("timestamp")["avg_speed_km_pr_hour"]
+                    df_sub = df.filter("include")
                     y_pred = self.pace_predictor_pipeline.next_step_pred_pipeline.predict_in_sample(
                         df_sub
                     )
                     file_path = f"{config.MODEL_OUTPUT_DIR}{self.model_name}_fitted_values.parquet"
-                    pd.concat(
-                        [y_pred.to_frame("y_pred"), y_test.to_frame("y_test")], axis=1
-                    ).dropna().to_parquet(file_path)
+                    y_pred.join(
+                        df_sub.select(
+                            "timestamp", y_test=pl.col("avg_speed_km_pr_hour")
+                        ),
+                        on="timestamp",
+                        how="inner",
+                    ).drop_nulls().sort("timestamp").write_parquet(file_path)
 
                     # Log and register pipeline, with current model
                     input_example = self.pace_predictor_pipeline.prep_input(
                         distance_km=5.0, avg_heart_rate=168, mode="optimal"
                     )
+                    # MLflow can't infer a schema from a Polars frame
                     signature = infer_signature(
-                        input_example, model.predict(input_example)
+                        {c: input_example[c].to_numpy() for c in input_example.columns},
+                        model.predict(input_example.to_numpy()),
                     )
                     mlflow.sklearn.log_model(  # type: ignore
                         self.pace_predictor_pipeline,

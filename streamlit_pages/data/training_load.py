@@ -1,8 +1,6 @@
-# Base Imports
-import pandas as pd
-
 # Third-party Imports
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 from plotly.subplots import make_subplots
 
@@ -13,7 +11,7 @@ from data import config
 @st.cache_data
 def load_daily_load():
     # CTL/ATL/FORM/Volume are computed once in the data pipeline (curated/daily_load)
-    return pd.read_parquet(config.DAILY_LOAD)
+    return pl.read_parquet(config.DAILY_LOAD)
 
 
 tss = load_daily_load()

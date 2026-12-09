@@ -3,8 +3,8 @@ import copy
 
 # Third-party Imports
 import mlflow
-import pandas as pd
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
 from models import config
@@ -21,7 +21,8 @@ def load_model(model_name: str):
 
 
 def validate_input(X):
-    if X["avg_heart_rate"].isna().any():
+    hr = X["avg_heart_rate"]
+    if hr.is_null().any() or hr.is_nan().any():
         st.error("avg_heart_rate is required and could not be inferred from data")
         st.stop()
 
@@ -46,17 +47,21 @@ def retrain_model_and_predict_by_month(
             mode=mode,
         )
         validate_input(X)
-        pace_predictions[date] = helpers.convert_pred_to_float(model.predict(X))
+        pace_predictions[date] = helpers.convert_pred_to_float(
+            model.predict(X.to_numpy())
+        )
 
     return pace_predictions
 
 
-def pace_plot(model_pred: pd.Series, distance: float, title: str):
+def pace_plot(model_pred: dict, distance: float, title: str):
+    """model_pred: {date: predicted speed (km/h)}"""
     fig = go.Figure()
+    dates, speeds = list(model_pred.keys()), list(model_pred.values())
 
     durations_seconds = []
     hover_texts = []
-    for idx, speed in model_pred.items():
+    for idx, speed in zip(dates, speeds, strict=True):
         if distance is not None and speed > 0:
             duration_sec = (distance / speed) * 3600
             pace = 60 / speed
@@ -81,8 +86,8 @@ def pace_plot(model_pred: pd.Series, distance: float, title: str):
 
     fig.add_trace(
         go.Scatter(
-            x=model_pred.index,
-            y=model_pred.values,
+            x=dates,
+            y=speeds,
             mode="lines+markers",
             name="Speed (km/h)",
             line=dict(color="blue"),
@@ -95,7 +100,7 @@ def pace_plot(model_pred: pd.Series, distance: float, title: str):
 
     fig.add_trace(
         go.Scatter(
-            x=model_pred.index,
+            x=dates,
             y=durations_seconds,
             mode="lines",
             line=dict(color="rgba(0,0,0,0)"),
@@ -109,7 +114,7 @@ def pace_plot(model_pred: pd.Series, distance: float, title: str):
         span = max_val - min_val
         return [min_val - span * margin, max_val + span * margin]
 
-    speed_min, speed_max = min(model_pred.values), max(model_pred.values)
+    speed_min, speed_max = min(speeds), max(speeds)
     duration_min, duration_max = min(durations_seconds), max(durations_seconds)
 
     speed_range = margin_range(speed_min, speed_max)
@@ -195,12 +200,12 @@ if st.button("Predict"):
 
     # Make prediction
     def make_pred(X):
-        speed = helpers.convert_pred_to_float(model.predict(X))
+        speed = helpers.convert_pred_to_float(model.predict(X.to_numpy()))
         duration_seconds = (distance_km / speed) * 3600
         pace = 60 / speed
         duration_str = converters.format_seconds_to_hhmmss(duration_seconds)
         pace_str = converters.pace_to_str(pace)
-        return pd.DataFrame(
+        return pl.DataFrame(
             {
                 "Distance (km)": [distance_km],
                 "Duration (hh:mm:ss)": [duration_str],
@@ -209,27 +214,19 @@ if st.button("Predict"):
             }
         )
 
+    def by_mode(optimal: pl.DataFrame, current: pl.DataFrame) -> pl.DataFrame:
+        return pl.concat(
+            [
+                optimal.select(pl.lit("Optimal").alias(""), pl.all()),
+                current.select(pl.lit("Current").alias(""), pl.all()),
+            ]
+        )
+
     st.markdown("### Input:")
     drop_cols = ["avg_heart_rate_sq", "distance_km_x_avg_heart_rate"]
-    st.dataframe(
-        pd.concat(
-            [
-                X_opt.T[0].to_frame("Optimal"),
-                X_current.T[0].to_frame("Current"),
-            ],
-            axis=1,
-        ).T.drop(columns=drop_cols, errors="ignore")
-    )
+    st.dataframe(by_mode(X_opt, X_current).drop(drop_cols, strict=False))
     st.markdown("### Prediction:")
-    st.dataframe(
-        pd.concat(
-            [
-                make_pred(X_opt).T[0].to_frame("Optimal"),
-                make_pred(X_current).T[0].to_frame("Current"),
-            ],
-            axis=1,
-        ).T
-    )
+    st.dataframe(by_mode(make_pred(X_opt), make_pred(X_current)))
 
 
 if st.button("Compute Pace Plot"):
@@ -241,6 +238,6 @@ if st.button("Compute Pace Plot"):
     )
     st.markdown("### Pace Prediction:")
     fig = pace_plot(
-        pd.Series(pace_predictions), distance_km, f"Pace Prediction - {distance_km} km"
+        pace_predictions, distance_km, f"Pace Prediction - {distance_km} km"
     )
     st.plotly_chart(fig, use_container_width=True)

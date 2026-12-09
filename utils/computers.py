@@ -1,17 +1,4 @@
-import pandas as pd
-
-
-def get_tl(s, tc):
-    input_with_zero = pd.concat([pd.Series([0.0]), s], ignore_index=True)
-    return input_with_zero.ewm(alpha=1 / tc, adjust=False).mean().to_numpy()[1:]
-
-
-def get_ctl(s):
-    return get_tl(s, tc=42)
-
-
-def get_atl(s):
-    return get_tl(s, tc=7)
+"""Running formulas. CTL/ATL live in data/curate/metrics.py."""
 
 
 def riegel_equivalent_speed(time_min, dist_km, target_dist_km=5, k=1.06):

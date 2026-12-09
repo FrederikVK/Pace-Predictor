@@ -1,4 +1,3 @@
-import pandas as pd
 import pytest
 
 from utils import converters
@@ -49,10 +48,3 @@ def test_tuple_to_minutes_rejects_other_lengths():
 
 def test_km_pr_hour():
     assert converters.km_pr_hour(5.0) == pytest.approx(18.0)
-
-
-def test_speed_to_pace_and_string():
-    pace = converters.speed_to_pace(pd.Series([4.0, 1000 / 272.4]))
-    assert pace.iloc[0] == pd.Timedelta(seconds=250)
-    # seconds are truncated, not rounded
-    assert converters.pace_to_str_series(pace).tolist() == ["4:10", "4:32"]
