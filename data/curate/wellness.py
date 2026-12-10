@@ -31,7 +31,7 @@ def parse_stats(items) -> pl.DataFrame:
             {
                 "calendar_date": s.get("calendarDate") or name,
                 "resting_hr": s.get("restingHeartRate"),
-                "resting_hr_7d": s.get("lastSevenDaysAvgRestingHeartRate"),
+                "min_hr": s.get("minHeartRate"),
                 "body_battery_wake": s.get("bodyBatteryAtWakeTime"),
                 "body_battery_lowest": s.get("bodyBatteryLowestValue"),
                 "sleep_s": s.get("sleepingSeconds"),
@@ -43,7 +43,7 @@ def parse_stats(items) -> pl.DataFrame:
         k: pl.Float64
         for k in [
             "resting_hr",
-            "resting_hr_7d",
+            "min_hr",
             "body_battery_wake",
             "body_battery_lowest",
             "sleep_s",
@@ -52,11 +52,31 @@ def parse_stats(items) -> pl.DataFrame:
         ]
     }
     df = pl.DataFrame(rows, schema=schema)
-    # stress -1/-2 are Garmin's "not enough data" codes
-    return df.with_columns(
+    lo, hi = config.RESTING_HR_VALID_BPM
+    hr_ok = pl.col("resting_hr").is_between(lo, hi) & (
+        pl.col("resting_hr") - pl.col("min_hr") <= config.RESTING_HR_MAX_ABOVE_MIN_BPM
+    )
+    hr_based = ["resting_hr", "stress_avg", "body_battery_wake", "body_battery_lowest"]
+    df = df.with_columns(
         date=pl.col("calendar_date").str.to_date(),
+        # stress -1/-2 are Garmin's "not enough data" codes
         stress_avg=pl.when(pl.col("stress_avg") >= 0).then("stress_avg"),
-    ).drop("calendar_date")
+        hr_valid=hr_ok.fill_null(False),
+    )
+    # On days with implausible all-day HR, every HR-derived value is suspect
+    df = df.with_columns(pl.when("hr_valid").then(pl.col(c)).alias(c) for c in hr_based)
+    return df.drop("calendar_date", "min_hr").sort("date")
+
+
+def resting_hr_7d() -> pl.Expr:
+    """Mean of the valid resting HRs in the 7 days ending on each date."""
+    return (
+        pl.col("resting_hr")
+        .rolling_mean_by(
+            "date", window_size="7d", min_samples=config.RESTING_HR_7D_MIN_DAYS
+        )
+        .alias("resting_hr_7d")
+    )
 
 
 def parse_vo2max(items) -> pl.DataFrame:
@@ -105,6 +125,7 @@ def parse_race_predictions(items) -> pl.DataFrame:
 def daily_wellness(stats: pl.DataFrame, vo2max: pl.DataFrame) -> pl.DataFrame:
     if stats.height == 0:
         return pl.DataFrame(schema=schemas.DAILY_WELLNESS)
+    stats = stats.sort("date").with_columns(resting_hr_7d())
     prev = stats.select(
         date=pl.col("date") + pl.duration(days=1),
         resting_hr_prev_day="resting_hr",

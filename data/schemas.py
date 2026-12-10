@@ -244,7 +244,7 @@ DAILY_WELLNESS = pl.Schema(
         # Garmin's daily resting HR covers the whole day (incl. after a run), so
         # only the previous day's value is known on the morning of a run.
         "resting_hr_prev_day": pl.Float64,
-        "resting_hr_7d_prev_day": pl.Float64,  # Garmin's 7-day average, previous day
+        "resting_hr_7d_prev_day": pl.Float64,  # mean of valid days in the 7 days to the previous day
         "body_battery_wake": pl.Float64,  # at wake-up this morning
         "body_battery_lowest_prev_day": pl.Float64,
         "sleep_s": pl.Float64,  # night ending this morning

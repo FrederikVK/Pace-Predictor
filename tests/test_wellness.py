@@ -5,13 +5,13 @@ import polars as pl
 from data.curate import wellness
 
 
-def _stats(day, rhr, stress=30):
+def _stats(day, rhr, stress=30, min_hr=None):
     return (
         day,
         {
             "calendarDate": day,
             "restingHeartRate": rhr,
-            "lastSevenDaysAvgRestingHeartRate": rhr,
+            "minHeartRate": rhr - 3 if min_hr is None else min_hr,
             "bodyBatteryAtWakeTime": 80,
             "bodyBatteryLowestValue": 20,
             "sleepingSeconds": 27_000,
@@ -25,6 +25,31 @@ def test_parse_stats_treats_negative_stress_as_missing():
     df = wellness.parse_stats([_stats("2025-01-01", 48, stress=-1), ("x", {})])
     assert df.height == 1
     assert df["stress_avg"].item() is None
+
+
+def test_parse_stats_drops_hr_values_on_implausible_days():
+    df = wellness.parse_stats(
+        [
+            _stats("2025-01-01", 48),
+            _stats("2025-01-02", 140, min_hr=70),  # all-day HR broken
+            _stats("2025-01-03", 75, min_hr=50),  # far above the day's minimum
+        ]
+    )
+    assert df["hr_valid"].to_list() == [True, False, False]
+    assert df["resting_hr"].to_list() == [48, None, None]
+    assert df["body_battery_lowest"].to_list() == [20, None, None]
+    assert df["steps"].to_list() == [9_000] * 3  # not HR-based, kept
+
+
+def test_resting_hr_7d_averages_valid_days_only():
+    days = [f"2025-01-0{i}" for i in range(1, 6)]
+    stats = wellness.parse_stats(
+        [_stats(d, r) for d, r in zip(days, [48, 50, 52, 140, 54], strict=True)]
+    )
+    out = stats.with_columns(wellness.resting_hr_7d())["resting_hr_7d"].to_list()
+    assert out[:2] == [None, None]  # fewer than 3 valid days
+    assert out[2] == 50.0
+    assert out[4] == (48 + 50 + 52 + 54) / 4  # the 140 day is ignored
 
 
 def test_daily_wellness_uses_previous_day_for_whole_day_values():

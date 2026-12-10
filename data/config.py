@@ -77,6 +77,12 @@ RUNNING_TYPES = ["running", "track_running"]
 # fallback when that file is missing.
 FTP = 15 / 3.6  # threshold speed, m/s
 LTHR = 163  # lactate-threshold HR (bpm), estimate between 10k and half-marathon avg HR
+# Garmin's all-day HR is implausible on some days (resting HR 115-140 bpm, the
+# whole day logged as activity). A day's HR-based wellness values count only when
+# resting HR is in range and close to the day's lowest HR.
+RESTING_HR_VALID_BPM = (30, 80)
+RESTING_HR_MAX_ABOVE_MIN_BPM = 15
+RESTING_HR_7D_MIN_DAYS = 3  # valid days needed for the 7-day average
 RESTING_HR = 50  # fallback resting HR (bpm) for hrTSS when wellness data is missing
 
 # --- Stream processing ---------------------------------------------------------
