@@ -179,7 +179,7 @@ def _parse_times(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def build_activities() -> pl.DataFrame:
-    """activities.parquet from raw metadata JSON (+ legacy rows for the rest)."""
+    """activities.parquet from raw metadata JSON."""
     rows = []
     for d in raw_activity_dirs():
         metas = list(d.glob("*_metadata.json"))
@@ -192,19 +192,11 @@ def build_activities() -> pl.DataFrame:
     string_schema = {
         k: (pl.String if v == schemas.DT else v) for k, v in schemas.ACTIVITIES.items()
     }
-    raw = (
+    activities = schemas.conform(
         _parse_times(pl.DataFrame(rows, schema=string_schema))
         if rows
-        else pl.DataFrame(schema=schemas.ACTIVITIES)
-    )
-
-    from data import legacy_import
-
-    legacy = legacy_import.legacy_activities(
-        exclude_ids=set(raw["activity_id"].to_list())
-    )
-    activities = pl.concat(
-        [schemas.conform(raw, schemas.ACTIVITIES), legacy], how="vertical"
+        else pl.DataFrame(schema=schemas.ACTIVITIES),
+        schemas.ACTIVITIES,
     )
     io.write_parquet(
         activities,
@@ -212,19 +204,11 @@ def build_activities() -> pl.DataFrame:
         schemas.ACTIVITIES,
         sort_by=["start_time_gmt"],
     )
-    logger.info(
-        f"Staging: {activities.height} activities "
-        f"({raw.height} from raw FIT files, {legacy.height} from the legacy processed/ data)"
-    )
+    logger.info(f"Staging: {activities.height} activities from raw FIT files")
     return activities
 
 
 def main() -> None:
     logger.info("***Staging raw data...***")
     stage_records()
-    from data import legacy_import
-
-    legacy_import.stage_legacy_records(
-        exclude_ids={int(d.name) for d in raw_activity_dirs()}
-    )
     build_activities()

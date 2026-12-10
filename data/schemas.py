@@ -21,7 +21,7 @@ ACTIVITIES = pl.Schema(
         "elevation_loss": pl.Float64,
         "hr_source": pl.String,  # external | wrist | none | unknown
         "hr_sensors": pl.String,  # e.g. "bluetooth_low_energy:heart_rate"
-        "source": pl.String,  # raw | legacy
+        "source": pl.String,  # raw
     }
 )
 

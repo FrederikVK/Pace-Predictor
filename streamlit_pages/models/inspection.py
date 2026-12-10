@@ -92,122 +92,125 @@ Using the model: **{model_name}**
 """
 )
 
-if model_name != "model_rf":
-    st.title("Marginal Effect Plot")
-    options = ["avg_heart_rate", "EF_tl", "distance_km", "CTL", "Volume", "FORM"]
+st.title("Marginal Effect Plot")
+options = ["avg_heart_rate", "EF_tl", "distance_km", "CTL", "Volume", "FORM"]
 
-    def check_in_index(var):
-        return any(var in name for name in coefs)
 
-    # Side-by-side layout
-    col1, col2 = st.columns([1, 6])
+def check_in_index(var):
+    return any(var in name for name in coefs)
 
-    with col1:
-        st.markdown(
-            "<br><br><br>", unsafe_allow_html=True
-        )  # adjust number of <br> as needed
-        var = st.radio(
-            "Choose variable", [x for x in options if check_in_index(x)], index=0
+
+# Side-by-side layout
+col1, col2 = st.columns([1, 6])
+
+with col1:
+    st.markdown(
+        "<br><br><br>", unsafe_allow_html=True
+    )  # adjust number of <br> as needed
+    var = st.radio(
+        "Choose variable", [x for x in options if check_in_index(x)], index=0
+    )
+
+
+def plot_line(df, x_col, y_col, color_col=None, title="", labels=None):
+    fig = px.line(df, x=x_col, y=y_col, color=color_col, labels=labels, title=title)
+    return fig
+
+
+# --- avg_heart_rate effect ---
+if var == "avg_heart_rate":
+    xmin, xmax = 100, 184
+    x = np.linspace(xmin, xmax, 100)
+
+    distances = {
+        "5 km": 5,
+        "10 km": 10,
+        "Half marathon": 21.0975,
+        "Marathon": 42.195,
+    }
+
+    coef_hr = coefs.get("coef_avg_heart_rate", 0)
+    coef_hr_sq = coefs.get("coef_avg_heart_rate_sq", 0)
+    coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
+
+    data = []
+    for label, dist in distances.items():
+        y_hat = coef_hr * x + coef_hr_sq * (x**2) + coef_inter * dist * x
+        data.extend(
+            [
+                {"avg_heart_rate": xi, "fitted_y": yi, "distance": label}
+                for xi, yi in zip(x, y_hat, strict=True)
+            ]
         )
 
-    def plot_line(df, x_col, y_col, color_col=None, title="", labels=None):
-        fig = px.line(df, x=x_col, y=y_col, color=color_col, labels=labels, title=title)
-        return fig
+    df_plot = pl.DataFrame(data)
+    labels = {
+        "avg_heart_rate": "Avg Heart Rate (bpm)",
+        "fitted_y": "Fitted y",
+        "distance": "Distance",
+    }
+    fig = plot_line(
+        df_plot,
+        "avg_heart_rate",
+        "fitted_y",
+        "distance",
+        "Effect of Heart Rate on Fitted y by distance_km",
+        labels,
+    )
 
-    # --- avg_heart_rate effect ---
-    if var == "avg_heart_rate":
-        xmin, xmax = 100, 184
-        x = np.linspace(xmin, xmax, 100)
+# --- Linear variables effect ---
+elif var in ["EF_tl", "CTL", "Volume", "FORM"]:
+    xmin, xmax = res["fitted"][var].min(), res["fitted"][var].max()
+    x = np.linspace(xmin, xmax, 100)
+    coef = coefs.get(f"coef_{var}", 0)
+    y_hat = coef * x
 
-        distances = {
-            "5 km": 5,
-            "10 km": 10,
-            "Half marathon": 21.0975,
-            "Marathon": 42.195,
-        }
+    df_plot = pl.DataFrame({var: x, "fitted_y": y_hat})
+    labels = {var: var, "fitted_y": "Fitted y"}
+    fig = plot_line(
+        df_plot,
+        var,
+        "fitted_y",
+        title=f"Effect of {var} on Fitted y",
+        labels=labels,
+    )
 
-        coef_hr = coefs.get("coef_avg_heart_rate", 0)
-        coef_hr_sq = coefs.get("coef_avg_heart_rate_sq", 0)
-        coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
+# --- distance_km effect ---
+elif var == "distance_km":
+    xmin, xmax = 2, 42
+    x = np.linspace(xmin, xmax, 100)
+    hr_values = [140, 150, 160, 170]
 
-        data = []
-        for label, dist in distances.items():
-            y_hat = coef_hr * x + coef_hr_sq * (x**2) + coef_inter * dist * x
-            data.extend(
-                [
-                    {"avg_heart_rate": xi, "fitted_y": yi, "distance": label}
-                    for xi, yi in zip(x, y_hat, strict=True)
-                ]
-            )
+    coef_dist = coefs.get("coef_distance_km", 0)
+    coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
 
-        df_plot = pl.DataFrame(data)
-        labels = {
-            "avg_heart_rate": "Avg Heart Rate (bpm)",
-            "fitted_y": "Fitted y",
-            "distance": "Distance",
-        }
-        fig = plot_line(
-            df_plot,
-            "avg_heart_rate",
-            "fitted_y",
-            "distance",
-            "Effect of Heart Rate on Fitted y by distance_km",
-            labels,
+    data = []
+    for hr in hr_values:
+        y_hat = coef_dist * x + coef_inter * x * hr
+        data.extend(
+            [
+                {"distance_km": xi, "fitted_y": yi, "avg_heart_rate": hr}
+                for xi, yi in zip(x, y_hat, strict=True)
+            ]
         )
 
-    # --- Linear variables effect ---
-    elif var in ["EF_tl", "CTL", "Volume", "FORM"]:
-        xmin, xmax = res["fitted"][var].min(), res["fitted"][var].max()
-        x = np.linspace(xmin, xmax, 100)
-        coef = coefs.get(f"coef_{var}", 0)
-        y_hat = coef * x
+    df_plot = pl.DataFrame(data)
+    labels = {
+        "distance_km": "Distance (km)",
+        "fitted_y": "Fitted y",
+        "avg_heart_rate": "Heart Rate",
+    }
+    fig = plot_line(
+        df_plot,
+        "distance_km",
+        "fitted_y",
+        "avg_heart_rate",
+        "Effect of Distance on Fitted y by Heart Rate",
+        labels,
+    )
 
-        df_plot = pl.DataFrame({var: x, "fitted_y": y_hat})
-        labels = {var: var, "fitted_y": "Fitted y"}
-        fig = plot_line(
-            df_plot,
-            var,
-            "fitted_y",
-            title=f"Effect of {var} on Fitted y",
-            labels=labels,
-        )
-
-    # --- distance_km effect ---
-    elif var == "distance_km":
-        xmin, xmax = 2, 42
-        x = np.linspace(xmin, xmax, 100)
-        hr_values = [140, 150, 160, 170]
-
-        coef_dist = coefs.get("coef_distance_km", 0)
-        coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
-
-        data = []
-        for hr in hr_values:
-            y_hat = coef_dist * x + coef_inter * x * hr
-            data.extend(
-                [
-                    {"distance_km": xi, "fitted_y": yi, "avg_heart_rate": hr}
-                    for xi, yi in zip(x, y_hat, strict=True)
-                ]
-            )
-
-        df_plot = pl.DataFrame(data)
-        labels = {
-            "distance_km": "Distance (km)",
-            "fitted_y": "Fitted y",
-            "avg_heart_rate": "Heart Rate",
-        }
-        fig = plot_line(
-            df_plot,
-            "distance_km",
-            "fitted_y",
-            "avg_heart_rate",
-            "Effect of Distance on Fitted y by Heart Rate",
-            labels,
-        )
-
-    with col2:
-        st.plotly_chart(fig, use_container_width=True)
+with col2:
+    st.plotly_chart(fig, use_container_width=True)
 
 
 # Add hover text column

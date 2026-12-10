@@ -63,7 +63,7 @@ def parse_stats(items) -> pl.DataFrame:
         stress_avg=pl.when(pl.col("stress_avg") >= 0).then("stress_avg"),
         hr_valid=hr_ok.fill_null(False),
     )
-    # On days with implausible all-day HR, every HR-derived value is suspect
+    # Wrist HR was off outside runs: HR-derived values come from the runs alone
     df = df.with_columns(pl.when("hr_valid").then(pl.col(c)).alias(c) for c in hr_based)
     return df.drop("calendar_date", "min_hr").sort("date")
 

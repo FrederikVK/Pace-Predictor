@@ -53,9 +53,6 @@ STATE_DIR = DB_DIR / "meta"
 LAST_FETCH_FILE = STATE_DIR / "last_fetch.txt"
 WELLNESS_FETCH_FILE = STATE_DIR / "wellness_fetch.json"
 
-# Legacy layout, read once by data/legacy_import.py until the raw backfill is done
-LEGACY_PROCESSED_META = DB_DIR / "processed" / "running_meta.parquet"
-LEGACY_PROCESSED_RECORDS = DB_DIR / "processed" / "running.parquet"
 
 # --- Garmin ------------------------------------------------------------------
 GARMIN_EMAIL = os.getenv("GARMIN_EMAIL")
@@ -77,9 +74,10 @@ RUNNING_TYPES = ["running", "track_running"]
 # fallback when that file is missing.
 FTP = 15 / 3.6  # threshold speed, m/s
 LTHR = 163  # lactate-threshold HR (bpm), estimate between 10k and half-marathon avg HR
-# Garmin's all-day HR is implausible on some days (resting HR 115-140 bpm, the
-# whole day logged as activity). A day's HR-based wellness values count only when
-# resting HR is in range and close to the day's lowest HR.
+# Wrist HR was switched off outside runs for long periods (most of Nov 2024 to
+# May 2026). Garmin then reports a resting HR of 115-140 bpm taken from the runs.
+# A day's HR-based wellness values count only when resting HR is in range and
+# close to the day's lowest HR.
 RESTING_HR_VALID_BPM = (30, 80)
 RESTING_HR_MAX_ABOVE_MIN_BPM = 15
 RESTING_HR_7D_MIN_DAYS = 3  # valid days needed for the 7-day average
