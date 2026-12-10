@@ -1,0 +1,2 @@
+# One row per prescribed test session. outcome: held | at_limit | failed. hr_sensor: external | wrist
+date,activity_id,session,outcome,hr_sensor,note

@@ -6,9 +6,16 @@ notebooks
 # private data
 data/local_db/raw
 
-# large data volumes
-data/local_db/ml_ready/running_resampled.parquet
-data/local_db/ml_ready/running.parquet
+# rebuilt locally from raw/ (staging), downloaded separately (dem), or too large
+data/local_db/staging/
+data/local_db/dem/
+data/local_db/curated/streams_1s.parquet
+
+# health data (repo is public): resting HR, body battery, stress, sleep
+data/local_db/curated/daily_wellness.parquet
+
+# pipeline log, rewritten on every run
+logs/
 
 # Personal planning notes
 plans/
@@ -17,3 +24,6 @@ plans/
 .venv/
 .ruff_cache/
 .pytest_cache/
+
+# Reference outputs of the old pandas pipeline (local only)
+tests/golden/

@@ -4,8 +4,7 @@ import os
 import subprocess
 import sys
 
-import numpy as np
-import pandas as pd
+import polars as pl
 
 # Third-party Imports
 import streamlit as st
@@ -16,30 +15,27 @@ from utils import log_utils
 
 
 def get_metrics() -> dict[str, int | datetime.date]:
-    raw_activities = len(os.listdir(config.RAW_DIR))
+    raw_activities = len(os.listdir(config.RAW_DIR)) if config.RAW_DIR.exists() else 0
     try:
-        processed_acitvities = pd.read_parquet(config.PROCESSED_META_FILE)[
+        processed_acitvities = pl.read_parquet(config.STAGING_ACTIVITIES)[
             "activity_id"
-        ].nunique()
+        ].n_unique()
     except FileNotFoundError:
         processed_acitvities = 0
 
     try:
-        df = pd.read_parquet(config.ML_READY_META_FILE)
-        run_activities = df["activity_id"].nunique()
-        start_end = df["startTimeLocal"].agg(["min", "max"]).astype("datetime64[ns]")
+        df = pl.read_parquet(config.RUNS).filter("usable")
+        run_activities = df["activity_id"].n_unique()
+        first, last = df["start_time_local"].min(), df["start_time_local"].max()
     except FileNotFoundError:
-        run_activities = 0
-        start_end = pd.Series([np.nan, np.nan], index=["min", "max"]).astype(
-            "datetime64[ns]"
-        )
+        run_activities, first, last = 0, None, None
 
     return {
         "raw_activities": raw_activities,
         "processed_activities": processed_acitvities,
         "run_activities": run_activities,
-        "first_run": start_end["min"].date(),
-        "last_run": start_end["max"].date(),
+        "first_run": first.date() if first else None,
+        "last_run": last.date() if last else None,
     }
 
 
@@ -74,7 +70,7 @@ with col3:
 
     metrics = get_metrics()
     st.write(f"**Number of raw activities:** {metrics['raw_activities']}")
-    st.write(f"**Number of processed activities:** {metrics['processed_activities']}")
+    st.write(f"**Number of staged activities:** {metrics['processed_activities']}")
     st.write(f"**Number of run activities:** {metrics['run_activities']}")
     st.write(f"**First run date:** {metrics['first_run']}")
     st.write(f"**Last run date:** {metrics['last_run']}")

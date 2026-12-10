@@ -1,5 +1,6 @@
 # Base Imports
 import logging
+import multiprocessing
 import subprocess
 import time
 from pathlib import Path
@@ -18,7 +19,13 @@ def get_logger(name: str, logfile: str, level=logging.INFO):
     if logger.hasHandlers():
         logger.handlers.clear()
 
-    file_handler = logging.FileHandler(logfile, mode="w")
+    Path(logfile).parent.mkdir(parents=True, exist_ok=True)  # logs/ is gitignored
+    # Worker processes (e.g. staging's process pool) re-import the config on
+    # Windows; they must append, or each one would wipe the main process's log.
+    # The name is set before that import; parent_process() is not yet.
+    is_main = multiprocessing.current_process().name == "MainProcess"
+    mode = "w" if is_main else "a"
+    file_handler = logging.FileHandler(logfile, mode=mode)
     file_handler.setLevel(level)
     file_handler.setFormatter(
         logging.Formatter(
