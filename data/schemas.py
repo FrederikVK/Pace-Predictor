@@ -43,8 +43,7 @@ RECORDS = pl.Schema(
 
 RUNS = pl.Schema(
     {
-        "activity_id": pl.Int64,
-        "activity_name": pl.String,
+        "activity_id": pl.Int64,  # no activity_name: Garmin names runs by town
         "activity_type": pl.String,
         "start_time_gmt": DT,
         "start_time_local": DT,
