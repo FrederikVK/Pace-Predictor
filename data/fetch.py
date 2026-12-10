@@ -63,7 +63,7 @@ def read_last_fetch() -> dt.datetime:
 
 def write_last_fetch(ts: dt.datetime) -> None:
     config.LAST_FETCH_FILE.parent.mkdir(parents=True, exist_ok=True)
-    config.LAST_FETCH_FILE.write_text(ts.strftime(config.DATE_FORMAT))
+    config.LAST_FETCH_FILE.write_text(ts.strftime(config.DATE_FORMAT) + "\n")
 
 
 def _activity_dir(activity_id) -> Path:
@@ -174,7 +174,9 @@ def read_wellness_state() -> dict[str, str]:
 
 def write_wellness_state(state: dict[str, str]) -> None:
     config.WELLNESS_FETCH_FILE.parent.mkdir(parents=True, exist_ok=True)
-    config.WELLNESS_FETCH_FILE.write_text(json.dumps(state, indent=2, sort_keys=True))
+    config.WELLNESS_FETCH_FILE.write_text(
+        json.dumps(state, indent=2, sort_keys=True) + "\n"
+    )
 
 
 def _save(endpoint: str, name: str, data) -> None:
