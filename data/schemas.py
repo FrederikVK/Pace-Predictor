@@ -21,6 +21,7 @@ ACTIVITIES = pl.Schema(
         "elevation_loss": pl.Float64,
         "hr_source": pl.String,  # external | wrist | none | unknown
         "hr_sensors": pl.String,  # e.g. "bluetooth_low_energy:heart_rate"
+        "rpe": pl.Float64,  # 1-10, rated on the watch after the activity
         "source": pl.String,  # raw
     }
 )
@@ -57,6 +58,7 @@ RUNS = pl.Schema(
         "elevation_gain": pl.Float64,  # Garmin's summary value
         "elevation_loss": pl.Float64,
         "hr_source": pl.String,
+        "rpe": pl.Float64,  # 1-10, rated on the watch after the run
         "hr_cadence_lock": pl.Float64,  # share of running samples with |HR - cadence| <= 2
         "hr_missing_share": pl.Float64,
         "gps_spike_share": pl.Float64,
@@ -123,6 +125,7 @@ RUN_METRICS = pl.Schema(
         "EF": pl.Float64,
         "VI": pl.Float64,
         "hr_source": pl.String,
+        "rpe": pl.Float64,
         "grade_adjusted": pl.Boolean,
         "session_id": pl.Int64,
         "role": pl.String,  # main | warmup | cooldown | recovery (within session)

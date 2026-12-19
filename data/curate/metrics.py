@@ -56,7 +56,7 @@ def run_metrics(
     streams_1s: pl.DataFrame, runs: pl.DataFrame, thresholds: pl.DataFrame
 ) -> pl.DataFrame:
     usable = runs.filter("usable").select(
-        "activity_id", "date", "start_time_gmt", "hr_source", "session_id"
+        "activity_id", "date", "start_time_gmt", "hr_source", "rpe", "session_id"
     )
     per_run = (
         streams_1s.lazy()
