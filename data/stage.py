@@ -3,7 +3,8 @@
 - staging/records/<activity_id>.parquet: FIT records, incl. GPS and barometric
   altitude. Parsing is the only expensive step, so it runs once per activity
   (skipped when the parquet is newer than the FIT file) and in parallel.
-- staging/records/<activity_id>.json: sensors found in the FIT device_info.
+- staging/records/<activity_id>.json: sensors found in the FIT device_info, and
+  the RPE rated on the watch after the activity.
 - staging/activities.parquet: one row per activity, rebuilt every run.
 """
 
@@ -24,6 +25,9 @@ SEMICIRCLE_TO_DEG = 180 / 2**31
 LOCAL_WRIST_HR = 10  # local_device_type "whr": the watch's optical sensor
 BLE_HEART_RATE = 1  # ble_device_type "heart_rate"
 ANTPLUS_HEART_RATE = 120  # antplus_device_type "heart_rate"
+# Session field "workout_rpe": RPE x 10 (10-100). Newer than fitparse's profile,
+# so it is read by field number.
+SESSION_WORKOUT_RPE = 193
 
 
 def classify_hr_source(devices: list[dict], has_hr: bool) -> tuple[str, str]:
@@ -54,12 +58,30 @@ def classify_hr_source(devices: list[dict], has_hr: bool) -> tuple[str, str]:
     return "unknown", ""
 
 
-def parse_fit(fit_path: Path, activity_id: int) -> tuple[pl.DataFrame, list[dict]]:
-    """FIT records as a RECORDS table, plus the device_info entries."""
+def session_rpe(sessions) -> int | None:
+    """RPE (1-10) from the first FIT session message, None when not rated."""
+    for m in sessions:
+        for f in m.fields:
+            if f.def_num == SESSION_WORKOUT_RPE:
+                raw = f.raw_value
+                return (
+                    round(raw / 10)
+                    if isinstance(raw, int) and 10 <= raw <= 100
+                    else None
+                )
+        return None
+    return None
+
+
+def parse_fit(
+    fit_path: Path, activity_id: int
+) -> tuple[pl.DataFrame, list[dict], int | None]:
+    """FIT records as a RECORDS table, the device_info entries and the RPE."""
     from fitparse import FitFile
 
     fit = FitFile(str(fit_path))
     devices = [{f.name: f.value for f in m} for m in fit.get_messages("device_info")]
+    rpe = session_rpe(fit.get_messages("session"))
     rows = []
     for m in fit.get_messages("record"):
         r = {f.name: f.value for f in m}
@@ -88,7 +110,7 @@ def parse_fit(fit_path: Path, activity_id: int) -> tuple[pl.DataFrame, list[dict
     df = df.with_columns(activity_id=pl.lit(activity_id, pl.Int64)).filter(
         pl.col("timestamp").is_not_null()
     )
-    return schemas.conform(df, schemas.RECORDS), devices
+    return schemas.conform(df, schemas.RECORDS), devices, rpe
 
 
 def _stage_one(activity_dir: str) -> str | None:
@@ -100,12 +122,12 @@ def _stage_one(activity_dir: str) -> str | None:
         return f"{activity_id}: no FIT file"
     out = config.STAGING_RECORDS_DIR / f"{activity_id}.parquet"
     try:
-        records, devices = parse_fit(fits[0], activity_id)
+        records, devices, rpe = parse_fit(fits[0], activity_id)
         has_hr = records["heart_rate"].is_not_null().any()
         hr_source, sensors = classify_hr_source(devices, bool(has_hr))
         io.write_parquet(records, out, sort_by=["timestamp"])
         out.with_suffix(".json").write_text(
-            json.dumps({"hr_source": hr_source, "hr_sensors": sensors})
+            json.dumps({"hr_source": hr_source, "hr_sensors": sensors, "rpe": rpe})
         )
     except Exception as e:  # noqa: BLE001 - one bad file must not stop the rest
         return f"{activity_id}: {e!r}"
@@ -117,7 +139,10 @@ def _needs_staging(activity_dir: Path) -> bool:
     fits = list(activity_dir.glob("*.fit"))
     if not fits:
         return False
-    if not out.exists() or not out.with_suffix(".json").exists():
+    sidecar = out.with_suffix(".json")
+    if not out.exists() or not sidecar.exists():
+        return True
+    if "rpe" not in json.loads(sidecar.read_text()):  # staged before RPE was read
         return True
     return out.stat().st_mtime < max(f.stat().st_mtime for f in fits)
 
@@ -166,6 +191,7 @@ def _metadata_row(meta: dict, hr: dict) -> dict:
         "elevation_loss": meta.get("elevationLoss"),
         "hr_source": hr.get("hr_source", "unknown"),
         "hr_sensors": hr.get("hr_sensors", ""),
+        "rpe": hr.get("rpe"),
         "source": "raw",
     }
 
