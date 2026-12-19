@@ -1,28 +1,65 @@
-# Base Imports
-import pandas as pd
-
 # Third-party Imports
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
 # Local Imports
-from data.local_db.manual import garmin_prediction, labelled_runs
+from data import config as data_config
 from models import config
 from utils import converters
 
-garmin_pred = garmin_prediction.garmin_pred[
-    ["5k_km_pr_hour", "10k_km_pr_hour", "half_km_pr_hour", "full_km_pr_hour"]
-].rename(
-    columns={
-        "5k_km_pr_hour": "5k",
-        "10k_km_pr_hour": "10k",
-        "half_km_pr_hour": "Halfmarathon",
-        "full_km_pr_hour": "Marathon",
+RACE_DISTANCES_KM = {
+    "5k": 5.0,
+    "10k": 10.0,
+    "Halfmarathon": 21.0975,
+    "Marathon": 42.195,
+}
+
+
+def load_garmin_pred() -> pl.DataFrame:
+    """Garmin's predicted race speed (km/h) per day: date + one column per race."""
+    cols = {
+        "5k": "time_5k_s",
+        "10k": "time_10k_s",
+        "Halfmarathon": "time_half_s",
+        "Marathon": "time_full_s",
     }
-)
-races = labelled_runs.races.iloc[1:].copy()[
-    ["run_type", "average_km_pr_hour", "Description", "averageHR"]
-]
+    return (
+        pl.read_parquet(data_config.GARMIN_PREDICTIONS)
+        .sort("date")
+        .select(
+            "date",
+            *[
+                (RACE_DISTANCES_KM[k] / pl.col(c) * 3600).alias(k)
+                for k, c in cols.items()
+            ],
+        )
+    )
+
+
+def load_races() -> pl.DataFrame:
+    def nearest_race(d: float) -> str:
+        return min(RACE_DISTANCES_KM, key=lambda k: abs(RACE_DISTANCES_KM[k] - d))
+
+    return (
+        pl.read_parquet(data_config.RACE_RESULTS)
+        .filter(pl.col("label") != "exclude")
+        .select(
+            "date",
+            run_type=pl.col("race_distance_km").map_elements(
+                nearest_race, return_dtype=pl.String
+            ),
+            average_km_pr_hour=pl.col("race_distance_km")
+            / pl.col("race_time_s")
+            * 3600,
+            Description=pl.col("note") + " (" + pl.col("label") + ")",
+            averageHR=pl.col("avg_hr"),
+        )
+    )
+
+
+garmin_pred = load_garmin_pred()
+races = load_races()
 
 # Your predefined dictionaries
 colors = {"5k": "blue", "10k": "orange", "Halfmarathon": "green", "Marathon": "red"}
@@ -34,19 +71,20 @@ distances: dict[str, float | str] = {
     "Marathon": 42.195,
 }
 
-model_pred = pd.read_parquet(f"{config.MODEL_OUTPUT_DIR}km_pr_hour_pred.parquet")
+model_pred = pl.read_parquet(f"{config.MODEL_OUTPUT_DIR}km_pr_hour_pred.parquet")
 
 
-def pace_plot(model_pred, races, title):
+def pace_plot(model_pred: pl.DataFrame, races: pl.DataFrame, title: str):
+    """model_pred: date + one speed (km/h) column per race distance."""
     fig = go.Figure()
 
-    # Garmin lines with detailed hover info
-    for col in model_pred.columns:
+    # Prediction lines with detailed hover info
+    for col in [c for c in model_pred.columns if c != "date"]:
         hover_texts = []
-        for idx, speed in model_pred[col].items():
+        for idx, speed in zip(model_pred["date"], model_pred[col], strict=True):
             distance = distances.get(col)
 
-            if distance is not None and speed > 0:
+            if distance is not None and speed is not None and speed > 0:
                 duration_seconds = (distance / speed) * 3600
                 pace = 60 / speed
 
@@ -63,12 +101,14 @@ def pace_plot(model_pred, races, title):
                 f"Duration: {duration_str}<br>"
                 f"Pace: {pace_str}<br>"
                 f"Speed: {speed:.2f} km/h"
+                if speed is not None
+                else "Speed: N/A"
             )
             hover_texts.append(text)
 
         fig.add_trace(
             go.Scatter(
-                x=model_pred.index,
+                x=model_pred["date"],
                 y=model_pred[col],
                 mode="lines+markers",
                 name=col,
@@ -80,11 +120,12 @@ def pace_plot(model_pred, races, title):
         )
 
     # Race points with Description in hover
-    for run_type in races["run_type"].unique():
-        filtered = races[races["run_type"] == run_type]
+    for run_type in races["run_type"].unique(maintain_order=True):
+        filtered = races.filter(pl.col("run_type") == run_type)
 
         hover_texts = []
-        for idx, row in filtered.iterrows():
+        for row in filtered.iter_rows(named=True):
+            idx = row["date"]
             speed = row["average_km_pr_hour"]
             hr = row["averageHR"]
             distance = distances.get(run_type)
@@ -100,7 +141,7 @@ def pace_plot(model_pred, races, title):
                 pace_str = "N/A"
                 distance = "N/A"
 
-            description = row.get("Description", "")
+            description = row["Description"] or ""
 
             text = (
                 f"Date: {idx.strftime('%Y-%m-%d')}<br>"
@@ -115,7 +156,7 @@ def pace_plot(model_pred, races, title):
 
         fig.add_trace(
             go.Scatter(
-                x=filtered.index,
+                x=filtered["date"],
                 y=filtered["average_km_pr_hour"],
                 mode="markers",
                 name=f"Race points: {run_type}",
@@ -140,12 +181,12 @@ def pace_plot(model_pred, races, title):
 model_name = st.radio("Choose model", config.MODEL_NAMES, index=3)
 
 fig1 = pace_plot(
-    model_pred=model_pred.query("model == @model_name").drop(columns=["model"]),
+    model_pred=model_pred.filter(pl.col("model") == model_name).drop("model"),
     races=races,
     title="Own Pace Predictor",
 )
 fig2 = pace_plot(
-    model_pred=garmin_pred.iloc[1:], races=races, title="Garmin Pace Predictor"
+    model_pred=garmin_pred.slice(1), races=races, title="Garmin Pace Predictor"
 )
 st.plotly_chart(fig1, use_container_width=True)
 st.plotly_chart(fig2, use_container_width=True)

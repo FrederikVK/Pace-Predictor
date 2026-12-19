@@ -6,10 +6,9 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     # Data extraction
-    "garminconnect==0.2.28",
+    "garminconnect==0.3.2",
     "fitparse==1.2.0",
     # Data work
-    "pandas==2.3.1",
     "pyarrow==20.0.0",
     # Modelling
     "mlflow==3.1.1",
@@ -21,6 +20,8 @@ dependencies = [
     # Other
     "python-dotenv==1.1.1",
     "tqdm==4.67.1",
+    "polars>=2.2,<3",
+    "rasterio>=1.4.4",
 ]
 
 [dependency-groups]
@@ -48,14 +49,17 @@ select = [
     "B",   # flake8-bugbear: likely bugs
     "UP",  # pyupgrade: modern syntax for py311
     "SIM", # flake8-simplify
-    "PD",  # pandas-vet
+    "TID", # tidy imports: bans pandas (see below)
     "NPY", # numpy rules
 ]
 ignore = [
     "E501",   # line length: the formatter handles it; long strings are left alone
     "SIM108", # ternary instead of if/else: explicit if/else is often clearer
-    "PD010",  # .unstack() is idiomatic pandas
 ]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Polars only. pandas is still installed, as a dependency of mlflow and streamlit.
+"pandas".msg = "Use polars instead of pandas."
 
 [tool.ruff.lint.isort]
 known-first-party = ["data", "models", "streamlit_pages", "utils"]

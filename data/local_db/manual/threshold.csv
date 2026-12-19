@@ -1,0 +1,26 @@
+# Threshold speed (~60 min race speed), in effect from `date` until the next row.
+# Starting values are derived from Garmin's predictions; replace with values from your own TTs.
+date,threshold_kmh,note
+2023-12-31,13.3,estimated from Garmin 10k/half predictions
+2024-01-31,14.47,estimated from Garmin 10k/half predictions
+2024-02-29,14.72,estimated from Garmin 10k/half predictions
+2024-03-31,14.48,estimated from Garmin 10k/half predictions
+2024-04-30,13.94,estimated from Garmin 10k/half predictions
+2024-05-31,14.6,estimated from Garmin 10k/half predictions
+2024-06-30,14.75,estimated from Garmin 10k/half predictions
+2024-07-31,14.89,estimated from Garmin 10k/half predictions
+2024-08-31,14.97,estimated from Garmin 10k/half predictions
+2024-09-30,15.06,estimated from Garmin 10k/half predictions
+2024-10-31,14.94,estimated from Garmin 10k/half predictions
+2024-11-30,14.94,estimated from Garmin 10k/half predictions
+2024-12-31,14.95,estimated from Garmin 10k/half predictions
+2025-01-31,15.0,estimated from Garmin 10k/half predictions
+2025-02-28,14.99,estimated from Garmin 10k/half predictions
+2025-03-31,14.61,estimated from Garmin 10k/half predictions
+2025-04-30,14.65,estimated from Garmin 10k/half predictions
+2025-05-31,14.79,estimated from Garmin 10k/half predictions
+2025-06-30,14.87,estimated from Garmin 10k/half predictions
+2025-07-31,14.99,estimated from Garmin 10k/half predictions
+2025-08-31,15.22,estimated from Garmin 10k/half predictions
+2025-09-30,15.23,estimated from Garmin 10k/half predictions
+2025-10-31,15.28,estimated from Garmin 10k/half predictions

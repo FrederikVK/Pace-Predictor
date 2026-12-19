@@ -2,9 +2,9 @@
 # Third-party Imports
 import mlflow
 import numpy as np
-import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
 # Local Imports
@@ -14,27 +14,24 @@ from models import config
 def load_model(model_name):
     # Load the latest version of the registered model from MLflow Model Registry
     pipeline = mlflow.sklearn.load_model(f"models:/{model_name}/latest")  # type: ignore
-    coef = pd.read_parquet(f"{config.MODEL_OUTPUT_DIR}{model_name}_coef.parquet")
-    fitted = pd.read_parquet(
+    coef = pl.read_parquet(f"{config.MODEL_OUTPUT_DIR}{model_name}_coef.parquet")
+    fitted = pl.read_parquet(
         f"{config.MODEL_OUTPUT_DIR}{model_name}_fitted_values.parquet"
+    ).with_columns(residuals=pl.col("y_pred") - pl.col("y_test"))
+
+    coef = coef.select(
+        [x for x in coef.columns if x.startswith(("coef_", "intercept"))]
     )
 
-    coef_cols = [
-        x for x in coef.columns if x.startswith("coef_") or x.startswith("intercept")
-    ]
-    coef = coef[coef_cols].copy()
-
-    fitted["residuals"] = fitted["y_pred"] - fitted["y_test"]
-
-    features = pipeline.next_step_pred_pipeline.feature_pipeline.transform(pipeline.df)  # type: ignore
-    features["timestamp"] = features["activity_id"].map(
-        pipeline.df.set_index("activity_id")["timestamp"]  # type: ignore
+    features = pipeline.next_step_pred_pipeline.feature_pipeline.transform(  # type: ignore
+        pipeline.df  # type: ignore
+    ).join(
+        pipeline.df.select("activity_id", "timestamp"),  # type: ignore
+        on="activity_id",
+        how="left",
     )
-    fitted = (
-        fitted.reset_index()
-        .merge(features, on="timestamp", validate="1:1", how="left")
-        .set_index("timestamp")
-        .sort_index()
+    fitted = fitted.join(features, on="timestamp", how="left", validate="1:1").sort(
+        "timestamp"
     )
 
     return {
@@ -59,13 +56,19 @@ with col2:
     """
     )
     try:
-        coefs = res["coef"].iloc[-1:].astype(float).round(4).squeeze()  # Series
+        # last cut-off's coefficients: {name: value}
+        coefs = {
+            k: round(float(v), 4)
+            for k, v in res["coef"].tail(1).row(0, named=True).items()
+        }
 
         val = coefs["intercept"]
         sign = "+" if val >= 0 else "-"
         terms = [f"{sign} {abs(val)}"]  # intercept
 
-        for name, val in coefs.drop("intercept").items():
+        for name, val in coefs.items():
+            if name == "intercept":
+                continue
             name = name.split("coef_")[1]
             name = name.replace("_", r"\_")
             name = name.replace(".sq", "^2")
@@ -89,122 +92,125 @@ Using the model: **{model_name}**
 """
 )
 
-if model_name != "model_rf":
-    st.title("Marginal Effect Plot")
-    options = ["avg_heart_rate", "EF_tl", "distance_km", "CTL", "Volume", "FORM"]
+st.title("Marginal Effect Plot")
+options = ["avg_heart_rate", "EF_tl", "distance_km", "CTL", "Volume", "FORM"]
 
-    def check_in_index(var):
-        return bool(coefs.index.str.contains(var).any())
 
-    # Side-by-side layout
-    col1, col2 = st.columns([1, 6])
+def check_in_index(var):
+    return any(var in name for name in coefs)
 
-    with col1:
-        st.markdown(
-            "<br><br><br>", unsafe_allow_html=True
-        )  # adjust number of <br> as needed
-        var = st.radio(
-            "Choose variable", [x for x in options if check_in_index(x)], index=0
+
+# Side-by-side layout
+col1, col2 = st.columns([1, 6])
+
+with col1:
+    st.markdown(
+        "<br><br><br>", unsafe_allow_html=True
+    )  # adjust number of <br> as needed
+    var = st.radio(
+        "Choose variable", [x for x in options if check_in_index(x)], index=0
+    )
+
+
+def plot_line(df, x_col, y_col, color_col=None, title="", labels=None):
+    fig = px.line(df, x=x_col, y=y_col, color=color_col, labels=labels, title=title)
+    return fig
+
+
+# --- avg_heart_rate effect ---
+if var == "avg_heart_rate":
+    xmin, xmax = 100, 184
+    x = np.linspace(xmin, xmax, 100)
+
+    distances = {
+        "5 km": 5,
+        "10 km": 10,
+        "Half marathon": 21.0975,
+        "Marathon": 42.195,
+    }
+
+    coef_hr = coefs.get("coef_avg_heart_rate", 0)
+    coef_hr_sq = coefs.get("coef_avg_heart_rate_sq", 0)
+    coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
+
+    data = []
+    for label, dist in distances.items():
+        y_hat = coef_hr * x + coef_hr_sq * (x**2) + coef_inter * dist * x
+        data.extend(
+            [
+                {"avg_heart_rate": xi, "fitted_y": yi, "distance": label}
+                for xi, yi in zip(x, y_hat, strict=True)
+            ]
         )
 
-    def plot_line(df, x_col, y_col, color_col=None, title="", labels=None):
-        fig = px.line(df, x=x_col, y=y_col, color=color_col, labels=labels, title=title)
-        return fig
+    df_plot = pl.DataFrame(data)
+    labels = {
+        "avg_heart_rate": "Avg Heart Rate (bpm)",
+        "fitted_y": "Fitted y",
+        "distance": "Distance",
+    }
+    fig = plot_line(
+        df_plot,
+        "avg_heart_rate",
+        "fitted_y",
+        "distance",
+        "Effect of Heart Rate on Fitted y by distance_km",
+        labels,
+    )
 
-    # --- avg_heart_rate effect ---
-    if var == "avg_heart_rate":
-        xmin, xmax = 100, 184
-        x = np.linspace(xmin, xmax, 100)
+# --- Linear variables effect ---
+elif var in ["EF_tl", "CTL", "Volume", "FORM"]:
+    xmin, xmax = res["fitted"][var].min(), res["fitted"][var].max()
+    x = np.linspace(xmin, xmax, 100)
+    coef = coefs.get(f"coef_{var}", 0)
+    y_hat = coef * x
 
-        distances = {
-            "5 km": 5,
-            "10 km": 10,
-            "Half marathon": 21.0975,
-            "Marathon": 42.195,
-        }
+    df_plot = pl.DataFrame({var: x, "fitted_y": y_hat})
+    labels = {var: var, "fitted_y": "Fitted y"}
+    fig = plot_line(
+        df_plot,
+        var,
+        "fitted_y",
+        title=f"Effect of {var} on Fitted y",
+        labels=labels,
+    )
 
-        coef_hr = coefs.get("coef_avg_heart_rate", 0)
-        coef_hr_sq = coefs.get("coef_avg_heart_rate_sq", 0)
-        coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
+# --- distance_km effect ---
+elif var == "distance_km":
+    xmin, xmax = 2, 42
+    x = np.linspace(xmin, xmax, 100)
+    hr_values = [140, 150, 160, 170]
 
-        data = []
-        for label, dist in distances.items():
-            y_hat = coef_hr * x + coef_hr_sq * (x**2) + coef_inter * dist * x
-            data.extend(
-                [
-                    {"avg_heart_rate": xi, "fitted_y": yi, "distance": label}
-                    for xi, yi in zip(x, y_hat, strict=True)
-                ]
-            )
+    coef_dist = coefs.get("coef_distance_km", 0)
+    coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
 
-        df_plot = pd.DataFrame(data)
-        labels = {
-            "avg_heart_rate": "Avg Heart Rate (bpm)",
-            "fitted_y": "Fitted y",
-            "distance": "Distance",
-        }
-        fig = plot_line(
-            df_plot,
-            "avg_heart_rate",
-            "fitted_y",
-            "distance",
-            "Effect of Heart Rate on Fitted y by distance_km",
-            labels,
+    data = []
+    for hr in hr_values:
+        y_hat = coef_dist * x + coef_inter * x * hr
+        data.extend(
+            [
+                {"distance_km": xi, "fitted_y": yi, "avg_heart_rate": hr}
+                for xi, yi in zip(x, y_hat, strict=True)
+            ]
         )
 
-    # --- Linear variables effect ---
-    elif var in ["EF_tl", "CTL", "Volume", "FORM"]:
-        xmin, xmax = res["fitted"][var].min(), res["fitted"][var].max()
-        x = np.linspace(xmin, xmax, 100)
-        coef = coefs.get(f"coef_{var}", 0)
-        y_hat = coef * x
+    df_plot = pl.DataFrame(data)
+    labels = {
+        "distance_km": "Distance (km)",
+        "fitted_y": "Fitted y",
+        "avg_heart_rate": "Heart Rate",
+    }
+    fig = plot_line(
+        df_plot,
+        "distance_km",
+        "fitted_y",
+        "avg_heart_rate",
+        "Effect of Distance on Fitted y by Heart Rate",
+        labels,
+    )
 
-        df_plot = pd.DataFrame({var: x, "fitted_y": y_hat})
-        labels = {var: var, "fitted_y": "Fitted y"}
-        fig = plot_line(
-            df_plot,
-            var,
-            "fitted_y",
-            title=f"Effect of {var} on Fitted y",
-            labels=labels,
-        )
-
-    # --- distance_km effect ---
-    elif var == "distance_km":
-        xmin, xmax = 2, 42
-        x = np.linspace(xmin, xmax, 100)
-        hr_values = [140, 150, 160, 170]
-
-        coef_dist = coefs.get("coef_distance_km", 0)
-        coef_inter = coefs.get("coef_distance_km_x_avg_heart_rate", 0)
-
-        data = []
-        for hr in hr_values:
-            y_hat = coef_dist * x + coef_inter * x * hr
-            data.extend(
-                [
-                    {"distance_km": xi, "fitted_y": yi, "avg_heart_rate": hr}
-                    for xi, yi in zip(x, y_hat, strict=True)
-                ]
-            )
-
-        df_plot = pd.DataFrame(data)
-        labels = {
-            "distance_km": "Distance (km)",
-            "fitted_y": "Fitted y",
-            "avg_heart_rate": "Heart Rate",
-        }
-        fig = plot_line(
-            df_plot,
-            "distance_km",
-            "fitted_y",
-            "avg_heart_rate",
-            "Effect of Distance on Fitted y by Heart Rate",
-            labels,
-        )
-
-    with col2:
-        st.plotly_chart(fig, use_container_width=True)
+with col2:
+    st.plotly_chart(fig, use_container_width=True)
 
 
 # Add hover text column
@@ -221,16 +227,20 @@ cols = [
     ("y_test", "y_test", 2),
 ]
 
-parts = [
-    f"{label}: " + fitted[col].round(decimals).astype(str)
-    for label, col, decimals in cols
-    if col in fitted.columns
-]
-
 st.title("Residual Plot")
 
 # Combine hover info
-fitted["hover_text"] = pd.DataFrame(parts).T.agg("<br>".join, axis=1)
+fitted = fitted.with_columns(
+    hover_text=pl.concat_str(
+        [
+            pl.lit(f"{label}: ") + pl.col(col).round(decimals).cast(pl.String)
+            for label, col, decimals in cols
+            if col in fitted.columns
+        ],
+        separator="<br>",
+        ignore_nulls=True,
+    )
+)
 
 # Define bins and colors
 bin_config_all = {
@@ -265,29 +275,26 @@ bin_choice = st.radio("Choose bin type", available_bins, index=0)
 
 bin_config = bin_config_all[bin_choice]
 
-# Create the bin column
-fitted[bin_config["col_name"]] = pd.cut(
-    fitted[bin_config["source_col"]],
-    bins=bin_config["bins"],
-    labels=bin_config["labels"],
-    right=False,
-)
-
-# Map colors
-fitted["color"] = (
-    fitted[bin_config["col_name"]]
-    .astype(str)
-    .map(dict(zip(bin_config["labels"], bin_config["colors"], strict=True)))
+# Create the bin column (left-closed bins, like [a, b))
+fitted = fitted.with_columns(
+    pl.col(bin_config["source_col"])
+    .cut(
+        bin_config["bins"][1:-1],
+        labels=bin_config["labels"],
+        left_closed=True,
+    )
+    .cast(pl.String)
+    .alias(bin_config["col_name"])
 )
 
 # Plot
 fig = go.Figure()
 for label, color in zip(bin_config["labels"], bin_config["colors"], strict=True):
-    group = fitted[fitted[bin_config["col_name"]] == label]
-    if not group.empty:
+    group = fitted.filter(pl.col(bin_config["col_name"]) == label)
+    if group.height:
         fig.add_trace(
             go.Scatter(
-                x=group.index,
+                x=group["timestamp"],
                 y=group["residuals"],
                 mode="markers",
                 marker=dict(color=color, size=10),

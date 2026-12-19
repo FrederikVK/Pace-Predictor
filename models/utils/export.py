@@ -1,4 +1,4 @@
-import pandas as pd
+import polars as pl
 
 from models import config
 
@@ -12,49 +12,53 @@ def get_data_from_experiment(experiment_name):
         order_by=["start_time DESC"],
     )
 
-    # Extract model metrics, parameters and predictions
+    # Extract model metrics and parameters (params are stored as strings)
     df = (
-        pd.DataFrame([run.data.params | run.data.metrics for run in runs])
-        .astype(float)
-        .astype({"label_id": int})
-        .sort_values("label_id", ignore_index=True)
+        pl.DataFrame(
+            [run.data.params | run.data.metrics for run in runs],
+            infer_schema_length=None,
+        )
+        .with_columns(pl.all().cast(pl.Float64))
+        .with_columns(pl.col("label_id").cast(pl.Int64))
+        .sort("label_id")
     )
-    assert df["label_id"].is_unique, "Multiple runs with same label_id"
+    assert df["label_id"].is_unique().all(), "Multiple runs with same label_id"
 
-    # Problem with formatting of pace_cols, we need to flatten them
+    # Pace predictions are logged as "<distance>.<date>": one row per date,
+    # one column per distance (mean if a date was logged twice)
     pace_cols = [col for col in df.columns if "." in col]
-    km_pr_hour_pred = pd.Series(
-        {col: df[col].dropna().iloc[0] for col in pace_cols}
-    ).reset_index()
     km_pr_hour_pred = (
-        km_pr_hour_pred["index"]
-        .str.split(".", expand=True)
-        .rename(columns={0: "distance", 1: "date"})
-        .assign(pace=km_pr_hour_pred[0])
-        .assign(date=lambda x: pd.to_datetime(x["date"]))
-        .groupby(["date", "distance"])["pace"]
-        .mean()
-        .unstack()
+        df.select(pace_cols)
+        .unpivot(variable_name="key", value_name="pace")
+        .drop_nulls("pace")
+        .group_by("key", maintain_order=True)
+        .first()
+        .with_columns(
+            pl.col("key")
+            .str.split_exact(".", 1)
+            .struct.rename_fields(["distance", "date"])
+        )
+        .unnest("key")
+        .with_columns(pl.col("date").str.to_date())
+        .group_by("date", "distance")
+        .agg(pl.col("pace").mean())
+        .pivot("distance", index="date", values="pace")
+        .sort("date")
     )
 
-    coef = df.drop(columns=pace_cols)
+    coef = df.drop(pace_cols)
     return coef, km_pr_hour_pred
 
 
 def main():
-    export_km_hour_pr_pred = {}
-    for model_name in config.MODEL_NAMES:
-        coef, km_pr_hour_pred = get_data_from_experiment(
-            experiment_name=model_name,
-        )
-        coef.to_parquet(f"{config.MODEL_OUTPUT_DIR}{model_name}_coef.parquet")
-        export_km_hour_pr_pred[model_name] = km_pr_hour_pred
-
     res = []
-    for key, val in export_km_hour_pr_pred.items():
-        res.append(val.assign(model=key))
+    for model_name in config.MODEL_NAMES:
+        coef, km_pr_hour_pred = get_data_from_experiment(experiment_name=model_name)
+        coef.write_parquet(f"{config.MODEL_OUTPUT_DIR}{model_name}_coef.parquet")
+        res.append(km_pr_hour_pred.with_columns(model=pl.lit(model_name)))
     (
-        pd.concat(res)
-        .rename(columns={"halfmarathon": "Halfmarathon", "marathon": "Marathon"})
-        .to_parquet(f"{config.MODEL_OUTPUT_DIR}km_pr_hour_pred.parquet")
+        pl.concat(res, how="diagonal")
+        .rename({"halfmarathon": "Halfmarathon", "marathon": "Marathon"})
+        .select("date", "10k", "5k", "Halfmarathon", "Marathon", "model")
+        .write_parquet(f"{config.MODEL_OUTPUT_DIR}km_pr_hour_pred.parquet")
     )
