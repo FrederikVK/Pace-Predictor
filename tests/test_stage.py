@@ -38,7 +38,7 @@ class _Msg:
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [(30, 3.0), (100, 10.0), (10, 1.0), (None, None), (0, None), (255, None)],
+    [(30, 3), (100, 10), (10, 1), (None, None), (0, None), (255, None)],
 )
 def test_session_rpe_reads_field_193_as_rpe_times_ten(raw, expected):
     msg = _Msg(_Field(192, 50), _Field(stage.SESSION_WORKOUT_RPE, raw))

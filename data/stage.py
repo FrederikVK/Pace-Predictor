@@ -58,20 +58,24 @@ def classify_hr_source(devices: list[dict], has_hr: bool) -> tuple[str, str]:
     return "unknown", ""
 
 
-def session_rpe(sessions) -> float | None:
+def session_rpe(sessions) -> int | None:
     """RPE (1-10) from the first FIT session message, None when not rated."""
     for m in sessions:
         for f in m.fields:
             if f.def_num == SESSION_WORKOUT_RPE:
                 raw = f.raw_value
-                return raw / 10 if isinstance(raw, int) and 10 <= raw <= 100 else None
+                return (
+                    round(raw / 10)
+                    if isinstance(raw, int) and 10 <= raw <= 100
+                    else None
+                )
         return None
     return None
 
 
 def parse_fit(
     fit_path: Path, activity_id: int
-) -> tuple[pl.DataFrame, list[dict], float | None]:
+) -> tuple[pl.DataFrame, list[dict], int | None]:
     """FIT records as a RECORDS table, the device_info entries and the RPE."""
     from fitparse import FitFile
 
