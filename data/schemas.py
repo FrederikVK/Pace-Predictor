@@ -22,6 +22,13 @@ ACTIVITIES = pl.Schema(
         "hr_source": pl.String,  # external | wrist | none | unknown
         "hr_sensors": pl.String,  # e.g. "bluetooth_low_energy:heart_rate"
         "rpe": pl.Int8,  # 1-10, rated on the watch after the activity
+        # Weather station observation nearest the start (runs only); null when missing
+        "temp_c": pl.Float64,
+        "apparent_temp_c": pl.Float64,  # Garmin's "feels like"
+        "dew_point_c": pl.Float64,
+        "humidity": pl.Float64,  # relative, %
+        "wind_speed_kmh": pl.Float64,
+        "wind_direction_deg": pl.Float64,  # where the wind comes from
         "source": pl.String,  # raw
     }
 )
@@ -60,6 +67,13 @@ RUNS = pl.Schema(
         "dem_elevation_gain": pl.Float64,  # climb from dem_altitude; null without DEM
         "hr_source": pl.String,
         "rpe": pl.Int8,  # 1-10, rated on the watch after the run
+        # Weather station observation nearest the start (runs only); null when missing
+        "temp_c": pl.Float64,
+        "apparent_temp_c": pl.Float64,  # Garmin's "feels like"
+        "dew_point_c": pl.Float64,
+        "humidity": pl.Float64,  # relative, %
+        "wind_speed_kmh": pl.Float64,
+        "wind_direction_deg": pl.Float64,  # where the wind comes from
         "hr_cadence_lock": pl.Float64,  # share of running samples with |HR - cadence| <= 2
         "hr_missing_share": pl.Float64,
         "gps_spike_share": pl.Float64,

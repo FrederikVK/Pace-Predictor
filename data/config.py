@@ -68,6 +68,8 @@ REQUEST_PAUSE_S = 2.0  # pause between Garmin API requests
 WELLNESS_START_DATE = "2023-12-01"
 WELLNESS_REFETCH_DAYS = 3  # Garmin fills in sleep/HRV after the watch syncs
 
+WEATHER_RETRY_DAYS = 3  # ask again for runs this recent when Garmin has no weather yet
+
 # --- Activities ----------------------------------------------------------------
 RUNNING_TYPES = ["running", "track_running"]
 

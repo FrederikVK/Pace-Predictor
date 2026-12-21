@@ -97,6 +97,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument(
         "--no-wellness", action="store_true", help="skip the daily wellness fetch"
     )
+    p.add_argument(
+        "--no-weather", action="store_true", help="skip the weather fetch for runs"
+    )
+    p.add_argument(
+        "--max-weather",
+        type=int,
+        help="stop the weather fetch after this many requests",
+    )
     args = p.parse_args(argv)
 
     steps = [args.only] if args.only else ["fetch", "stage", "dem", "curate"]
@@ -110,6 +118,8 @@ def main(argv: list[str] | None = None) -> None:
             backfill_since=since,
             wellness=not args.no_wellness,
             max_downloads=args.max_downloads,
+            weather=not args.no_weather,
+            max_weather=args.max_weather,
         )
     if "stage" in steps:
         stage.main()

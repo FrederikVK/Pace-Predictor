@@ -20,6 +20,7 @@ from data import config, io, schemas
 logger = config.logger
 
 SEMICIRCLE_TO_DEG = 180 / 2**31
+MPH_TO_KMH = 1.609344
 
 # FIT enums (Garmin FIT SDK profile)
 LOCAL_WRIST_HR = 10  # local_device_type "whr": the watch's optical sensor
@@ -174,7 +175,25 @@ def stage_records(workers: int | None = None) -> int:
     return len(todo) - len(errors)
 
 
-def _metadata_row(meta: dict, hr: dict) -> dict:
+def weather_row(weather: dict) -> dict:
+    """Weather columns in metric units. Garmin sends Fahrenheit and mph."""
+
+    def celsius(key: str) -> float | None:
+        f = weather.get(key)
+        return None if f is None else round((f - 32) * 5 / 9, 1)
+
+    wind = weather.get("windSpeed")
+    return {
+        "temp_c": celsius("temp"),
+        "apparent_temp_c": celsius("apparentTemp"),
+        "dew_point_c": celsius("dewPoint"),
+        "humidity": weather.get("relativeHumidity"),
+        "wind_speed_kmh": None if wind is None else round(wind * MPH_TO_KMH, 1),
+        "wind_direction_deg": weather.get("windDirection"),
+    }
+
+
+def _metadata_row(meta: dict, hr: dict, weather: dict) -> dict:
     return {
         "activity_id": meta["activityId"],
         "activity_name": meta.get("activityName"),
@@ -192,6 +211,7 @@ def _metadata_row(meta: dict, hr: dict) -> dict:
         "hr_source": hr.get("hr_source", "unknown"),
         "hr_sensors": hr.get("hr_sensors", ""),
         "rpe": hr.get("rpe"),
+        **weather_row(weather),
         "source": "raw",
     }
 
@@ -214,7 +234,9 @@ def build_activities() -> pl.DataFrame:
         meta = json.loads(metas[0].read_text(encoding="utf-8"))
         hr_file = config.STAGING_RECORDS_DIR / f"{d.name}.json"
         hr = json.loads(hr_file.read_text()) if hr_file.exists() else {}
-        rows.append(_metadata_row(meta, hr))
+        weather_file = d / f"{d.name}_weather.json"
+        weather = json.loads(weather_file.read_text()) if weather_file.exists() else {}
+        rows.append(_metadata_row(meta, hr, weather))
     string_schema = {
         k: (pl.String if v == schemas.DT else v) for k, v in schemas.ACTIVITIES.items()
     }
