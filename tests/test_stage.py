@@ -48,3 +48,28 @@ def test_session_rpe_reads_field_193_as_rpe_times_ten(raw, expected):
 def test_session_rpe_missing_when_not_rated():
     assert stage.session_rpe([_Msg(_Field(192, 50))]) is None
     assert stage.session_rpe([]) is None
+
+
+def test_weather_row_converts_to_metric():
+    row = stage.weather_row(
+        {
+            "temp": 50,
+            "apparentTemp": 32,
+            "dewPoint": None,
+            "relativeHumidity": 82,
+            "windSpeed": 10,
+            "windDirection": 190,
+        }
+    )
+    assert row == {
+        "temp_c": 10.0,
+        "apparent_temp_c": 0.0,
+        "dew_point_c": None,
+        "humidity": 82,
+        "wind_speed_kmh": 16.1,
+        "wind_direction_deg": 190,
+    }
+
+
+def test_weather_row_is_all_null_without_weather():
+    assert set(stage.weather_row({}).values()) == {None}
