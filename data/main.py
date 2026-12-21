@@ -1,8 +1,9 @@
-"""Data pipeline: fetch -> stage -> curate.
+"""Data pipeline: fetch -> stage -> dem -> curate.
 
     uv run python -m data.main                  # everything (fetch needs .env)
     uv run python -m data.main --skip-fetch     # rebuild from what's on disk
     uv run python -m data.main --only curate    # just rebuild curated/
+    uv run python -m data.main --only dem       # download missing elevation tiles
     uv run python -m data.main --backfill 2000-01-01 --max-downloads 200
 
 Without raw/ or staging/ (e.g. a Codespace without Garmin credentials), the
@@ -28,13 +29,13 @@ def curate() -> None:
         activities = pl.read_parquet(config.STAGING_ACTIVITIES)
         running_ids = runs.running_activities(activities)["activity_id"].to_list()
         s = streams.build_streams(io.scan_records(), running_ids)
-        io.write_parquet(s, config.STREAMS, sort_by=["activity_id", "timestamp"])
+        streams.write_streams(s)
     else:
         logger.info(
             "No staging/ found: using the committed curated/streams.parquet and runs.parquet"
         )
         activities = None
-        s = pl.read_parquet(config.STREAMS)
+        s = streams.read_streams()
 
     s1 = streams.build_streams_1s(s)
     io.write_parquet(s1, config.STREAMS_1S, sort_by=["activity_id", "timestamp"])
@@ -75,9 +76,13 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument("--skip-fetch", action="store_true", help="don't contact Garmin")
     p.add_argument(
-        "--only", choices=["fetch", "stage", "curate"], help="run a single step"
+        "--skip-fetch",
+        action="store_true",
+        help="work offline: no Garmin, no elevation tiles",
+    )
+    p.add_argument(
+        "--only", choices=["fetch", "stage", "dem", "curate"], help="run a single step"
     )
     p.add_argument(
         "--backfill",
@@ -94,9 +99,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = p.parse_args(argv)
 
-    steps = [args.only] if args.only else ["fetch", "stage", "curate"]
-    if args.skip_fetch and "fetch" in steps:
-        steps.remove("fetch")
+    steps = [args.only] if args.only else ["fetch", "stage", "dem", "curate"]
+    if args.skip_fetch:
+        steps = [s for s in steps if s not in ("fetch", "dem")]
     if "fetch" in steps:
         from data import fetch
 
@@ -108,6 +113,10 @@ def main(argv: list[str] | None = None) -> None:
         )
     if "stage" in steps:
         stage.main()
+    if "dem" in steps:
+        from data import dem
+
+        dem.main()
     if "curate" in steps:
         curate()
     logger.info("------------------------------------------------\n")

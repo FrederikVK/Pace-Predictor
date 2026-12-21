@@ -3,7 +3,7 @@
 import numpy as np
 import polars as pl
 
-from data import config, elevation, schemas
+from data import config, elevation, io, schemas
 
 ALT_RANGE_M = (-100.0, 5000.0)
 ALT_MAX_JUMP_M_PER_S = 3.0  # barometric glitches (e.g. -273 m) jump far more
@@ -87,7 +87,7 @@ def add_dem_altitude(streams: pl.DataFrame) -> pl.DataFrame:
         dem = elevation.repair_artifacts(
             g["distance"].to_numpy(), g["dem_raw"].to_numpy(), baro
         )
-        return g.with_columns(dem_altitude=pl.Series(dem))
+        return g.with_columns(dem_altitude=pl.Series(dem).fill_nan(None))
 
     return (
         streams.group_by("activity_id", maintain_order=True)
@@ -174,10 +174,35 @@ def add_grade(streams_1s: pl.DataFrame, window_m: float = 40) -> pl.DataFrame:
 
 
 def build_streams(records: pl.LazyFrame, running_ids: list[int]) -> pl.DataFrame:
-    """curated/streams.parquet: cleaned running records with dem_altitude, no GPS."""
+    """Cleaned running records with dem_altitude, no GPS."""
     df = clean_records(records, running_ids).collect()
     df = add_dem_altitude(df)
     return schemas.conform(df, schemas.STREAMS)
+
+
+def write_streams(streams: pl.DataFrame) -> None:
+    """Write streams.parquet (public) with dem_altitude split off to a local file."""
+    keys = ["activity_id", "timestamp"]
+    io.write_parquet(streams.drop("dem_altitude"), config.STREAMS, sort_by=keys)
+    io.write_parquet(
+        streams.select(*keys, "dem_altitude"), config.STREAMS_DEM, sort_by=keys
+    )
+
+
+def read_streams() -> pl.DataFrame:
+    """The streams as built; dem_altitude is null without the local DEM file."""
+    streams = pl.read_parquet(config.STREAMS).drop("dem_altitude", strict=False)
+    if config.STREAMS_DEM.exists():
+        dem = pl.read_parquet(config.STREAMS_DEM)
+        streams = streams.join(
+            dem, on=["activity_id", "timestamp"], how="left", validate="1:1"
+        )
+    else:
+        config.logger.warning(
+            "No streams_dem.parquet: speeds and load are not grade-adjusted"
+        )
+        streams = streams.with_columns(dem_altitude=pl.lit(None, pl.Float64))
+    return schemas.conform(streams, schemas.STREAMS)
 
 
 def build_streams_1s(streams: pl.DataFrame) -> pl.DataFrame:

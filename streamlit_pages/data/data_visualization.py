@@ -46,7 +46,7 @@ def time_plot(
     metric: str,
     timespan: str,
 ):
-    if metric in ["distance_km", "elevationGain", "rTSS"]:
+    if metric in ["distance_km", "elevationGain", "dem_elevation_gain", "rTSS"]:
         func = "sum"
     elif metric in ["averageHR", "average_km_pr_hour", "IF", "VI", "normalized_speed"]:
         func = "mean"
@@ -170,6 +170,7 @@ raw, derived = load_data()
 METRICS = {
     "distance_km (raw)": "distance_km",
     "elevationGain (raw)": "elevationGain",
+    "elevationGain from terrain model (raw)": "dem_elevation_gain",
     "averageHR (raw)": "averageHR",
     "maxHR (raw)": "maxHR",
     "average_km_pr_hour (raw)": "average_km_pr_hour",
@@ -183,6 +184,7 @@ METRICS = {
 METRICS_EQUATIONS = {
     "distance_km (raw)": r"""\\[6.5em]""",
     "elevationGain (raw)": r"""\\[6.5em]""",
+    "elevationGain from terrain model (raw)": r"""\\[6.5em]""",
     "averageHR (raw)": r"""\\[6.5em]""",
     "maxHR (raw)": r"""\\[6.5em]""",
     "average_km_pr_hour (raw)": r"""\\[6.5em]""",

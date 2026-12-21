@@ -6,10 +6,13 @@ notebooks
 # private data
 data/local_db/raw
 
-# rebuilt locally from raw/ (staging), downloaded separately (dem), or too large
+# rebuilt locally from raw/ (staging), downloaded by the pipeline (dem), or too large
 data/local_db/staging/
 data/local_db/dem/
 data/local_db/curated/streams_1s.parquet
+
+# exact terrain heights along each run (repo is public): could reveal the routes
+data/local_db/curated/streams_dem.parquet
 
 # health data (repo is public): resting HR, body battery, stress, sleep
 data/local_db/curated/daily_wellness.parquet
