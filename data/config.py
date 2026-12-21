@@ -40,6 +40,8 @@ DEM_DIR = DB_DIR / "dem"  # elevation model GeoTIFFs. Local only
 CURATED_DIR = DB_DIR / "curated"  # what models and the app read
 RUNS = CURATED_DIR / "runs.parquet"
 STREAMS = CURATED_DIR / "streams.parquet"  # original resolution, no GPS
+# Exact terrain heights could be matched to a map to find the routes. Private
+STREAMS_DEM = CURATED_DIR / "streams_dem.parquet"
 STREAMS_1S = CURATED_DIR / "streams_1s.parquet"  # local only (large)
 RUN_METRICS = CURATED_DIR / "run_metrics.parquet"
 DAILY_LOAD = CURATED_DIR / "daily_load.parquet"

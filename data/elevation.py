@@ -4,15 +4,15 @@ The watch's barometric altitude wanders 2-5 m over tens of seconds, so grade is
 computed from a DEM looked up at each GPS position. Look-ups are local: GPS
 tracks are never sent to an online service.
 
-DEM files are GeoTIFFs in data/local_db/dem/ (any CRS; e.g. DHM/Terraen for
-Denmark in EPSG:25832, Copernicus GLO-30 abroad). Without coverage the functions
-return NaN and grade-adjustment is skipped.
+DEM files are GeoTIFFs in data/local_db/dem/ (any CRS), downloaded by data/dem.py.
+Without coverage the functions return NaN and grade-adjustment is skipped.
 """
 
 from functools import cache
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 
 from data import config
 
@@ -28,6 +28,11 @@ def _tiles(dem_dir: str) -> tuple:
         with rasterio.open(path) as ds:
             tiles.append((str(path), ds.crs, tuple(ds.bounds)))
     return tuple(tiles)
+
+
+def clear_tile_cache() -> None:
+    """Forget the list of DEM files (call after adding files)."""
+    _tiles.cache_clear()
 
 
 def has_dem(dem_dir: Path = config.DEM_DIR) -> bool:
@@ -47,19 +52,25 @@ def sample_dem(
     valid = np.isfinite(lat) & np.isfinite(lon)
     if not valid.any() or not dem_dir.exists():
         return out
+    points = np.flatnonzero(valid)
+    projected = {}  # positions in each CRS: projecting is slow, tiles share a CRS
     for path, crs, (left, bottom, right, top) in _tiles(str(dem_dir)):
-        todo = valid & np.isnan(out)
-        if not todo.any():
-            break
-        xs, ys = transform("EPSG:4326", crs, lon[todo].tolist(), lat[todo].tolist())
-        xs, ys = np.asarray(xs), np.asarray(ys)
-        inside = (xs >= left) & (xs <= right) & (ys >= bottom) & (ys <= top)
+        key = crs.to_string()
+        if key not in projected:
+            x, y = transform(
+                "EPSG:4326", crs, lon[points].tolist(), lat[points].tolist()
+            )
+            projected[key] = np.asarray(x), np.asarray(y)
+        px, py = projected[key]
+        inside = (px >= left) & (px <= right) & (py >= bottom) & (py <= top)
+        inside &= np.isnan(out[points])
         if not inside.any():
             continue
+        xs, ys = px[inside], py[inside]
         with rasterio.open(path) as ds:
             inv = ~ds.transform
             # fractional pixel coordinates relative to pixel centres
-            cols, rows = inv * (xs[inside], ys[inside])
+            cols, rows = inv * (xs, ys)
             cols, rows = np.asarray(cols) - 0.5, np.asarray(rows) - 0.5
             c0 = max(int(np.floor(cols.min())), 0)
             r0 = max(int(np.floor(rows.min())), 0)
@@ -69,8 +80,7 @@ def sample_dem(
             if ds.nodata is not None:
                 grid[grid == ds.nodata] = np.nan
         values = _bilinear(grid, cols - c0, rows - r0)
-        idx = np.flatnonzero(todo)[inside]
-        out[idx] = values
+        out[points[inside]] = values
     return out
 
 
@@ -133,10 +143,16 @@ def grade_by_distance(
 def _rolling_median_by_distance(
     d: np.ndarray, a: np.ndarray, window_m: float
 ) -> np.ndarray:
-    lo = np.searchsorted(d, d - window_m / 2, side="left")
-    hi = np.searchsorted(d, d + window_m / 2, side="right")
-    return np.array(
-        [np.nanmedian(a[i:j]) if j > i else np.nan for i, j in zip(lo, hi, strict=True)]
+    # Distance in whole mm, as the rolling window needs an integer index
+    half = round(window_m * 1000 / 2)
+    return (
+        pl.DataFrame({"d": np.round(d * 1000).astype(np.int64), "a": a})
+        .with_columns(pl.col("a").fill_nan(None))
+        .set_sorted("d")
+        .rolling("d", period=f"{2 * half}i", offset=f"-{half}i", closed="both")
+        .agg(pl.col("a").median())["a"]
+        .cast(pl.Float64)
+        .to_numpy()
     )
 
 

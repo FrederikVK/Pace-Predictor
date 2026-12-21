@@ -1,8 +1,9 @@
 """New pipeline vs the old pandas outputs (tests/golden/, local only).
 
 Differences are expected only from the deliberate fixes in the data-prep plan:
-raw instead of smoothed distance, single instead of double smoothing, and a dated
-threshold. Comparing at the old constant threshold isolates the first two.
+raw instead of smoothed distance, single instead of double smoothing, a dated
+threshold, and grade adjustment from the DEM. Comparing at the old constant
+threshold, without grade adjustment, isolates the first two.
 """
 
 from pathlib import Path
@@ -10,7 +11,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from data import config
+from data import config, io
+from data.curate import metrics
 
 pytestmark = pytest.mark.slow
 
@@ -44,15 +46,23 @@ def test_distance_only_slightly_longer(joined):
 
 
 def test_rtss_at_old_threshold_within_smoothing_effect(joined):
-    rtss_old_thr = (
-        joined["rTSS_new"]
-        * (
-            joined["threshold_speed_new"]
-            if "threshold_speed_new" in joined.columns
-            else joined["threshold_speed"] / config.FTP
-        )
-        ** 2
-    )
-    rel = rtss_old_thr / joined["rTSS"] - 1
+    # The old pipeline had no grade adjustment, so it is switched off here
+    if not config.STREAMS_1S.exists():
+        pytest.skip("curated streams_1s not present")
+    flat = metrics.run_metrics(
+        pl.read_parquet(config.STREAMS_1S).with_columns(gap_factor=pl.lit(1.0)),
+        pl.read_parquet(config.RUNS),
+        io.read_threshold_csv(),
+    ).select("activity_id", rtss_flat="rTSS", threshold_flat="threshold_speed")
+    df = joined.join(flat, on="activity_id", how="inner")
+    assert df.height == joined.height
+    rtss_old_thr = df["rtss_flat"] * (df["threshold_flat"] / config.FTP) ** 2
+    rel = rtss_old_thr / df["rTSS"] - 1
     assert 0 <= rel.median() < 0.01
     assert rel.abs().quantile(0.99) < 0.10
+
+
+def test_grade_adjustment_is_small_on_mostly_flat_runs(joined):
+    # normalized speed relative to the old one; a DEM error would blow this up
+    rel = joined["normalized_speed_new"] / joined["normalized_speed"] - 1
+    assert rel.median() == pytest.approx(0, abs=0.02)

@@ -64,6 +64,7 @@ RUNS = pl.Schema(
         "max_hr": pl.Float64,
         "elevation_gain": pl.Float64,  # Garmin's summary value
         "elevation_loss": pl.Float64,
+        "dem_elevation_gain": pl.Float64,  # climb from dem_altitude; null without DEM
         "hr_source": pl.String,
         "rpe": pl.Int8,  # 1-10, rated on the watch after the run
         # Weather station observation nearest the start (runs only); null when missing
