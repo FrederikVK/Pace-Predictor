@@ -8,6 +8,7 @@ off), and errors back off and then stop instead of hammering the API.
 import datetime as dt
 import json
 import random
+import re
 import time
 import zipfile
 from collections.abc import Callable
@@ -147,6 +148,63 @@ def fetch_activities(
     return downloaded
 
 
+# --- Weather -------------------------------------------------------------------
+# Garmin attaches the hourly observation from a nearby weather station to each
+# activity. It isn't in the FIT file or the metadata, so it costs one request per run.
+
+
+def weather_path(activity_id) -> Path:
+    return _activity_dir(activity_id) / f"{activity_id}_weather.json"
+
+
+def get_weather(client, activity_id) -> dict:
+    """The activity's weather, {} when Garmin has none (a 404 is not worth retrying)."""
+    try:
+        return client.get_activity_weather(str(activity_id)) or {}
+    except Exception as e:
+        if re.search(r"error \(?404\b", str(e), re.IGNORECASE):
+            return {}
+        raise
+
+
+def weather_todo() -> list[tuple[int, dt.datetime]]:
+    """Downloaded runs without a weather file, newest first: (activity_id, start)."""
+    todo = []
+    for path in config.RAW_DIR.glob("[0-9]*/*_metadata.json"):
+        activity_id = int(path.parent.name)
+        if weather_path(activity_id).exists():
+            continue
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        if (meta.get("activityType") or {}).get("typeKey") in config.RUNNING_TYPES:
+            start = dt.datetime.strptime(meta["startTimeGMT"], config.DATE_FORMAT)
+            todo.append((activity_id, start))
+    return sorted(todo, key=lambda t: t[1], reverse=True)
+
+
+def fetch_weather(
+    client, max_requests: int | None = None, now: dt.datetime | None = None
+) -> int:
+    """Fetch weather into raw/<activity_id>/<activity_id>_weather.json. Resumable.
+
+    An empty answer is saved too, so it isn't asked for again, except for recent
+    runs, where the weather may still arrive.
+    """
+    now = now or dt.datetime.now(dt.UTC).replace(tzinfo=None)
+    todo = weather_todo()
+    logger.info(f"Weather: {len(todo)} runs without weather")
+    done = 0
+    for activity_id, start in todo[:max_requests]:
+        _pause()
+        weather = with_backoff(get_weather, client, activity_id)
+        done += 1
+        if weather or now - start > dt.timedelta(days=config.WEATHER_RETRY_DAYS):
+            weather_path(activity_id).write_text(json.dumps(weather, indent=2))
+        if done % 100 == 0:
+            logger.info(f"Weather: {done} requests")
+    logger.info(f"Weather: made {done} requests")
+    return done
+
+
 # --- Wellness ------------------------------------------------------------------
 # One call per day: get_stats has resting HR, body battery, sleep duration,
 # stress and steps. The Forerunner 255 gives no HRV, sleep score or training
@@ -268,6 +326,8 @@ def main(
     backfill_since: dt.datetime | None = None,
     wellness: bool = True,
     max_downloads: int | None = None,
+    weather: bool = True,
+    max_weather: int | None = None,
 ) -> None:
     if not (config.GARMIN_EMAIL and config.GARMIN_PASSWORD):
         logger.warning("Skipping Garmin fetch: no credentials in .env")
@@ -278,5 +338,7 @@ def main(
         fetch_activities(client, since=backfill_since, max_downloads=max_downloads)
         if wellness:
             fetch_wellness(client)
+        if weather:
+            fetch_weather(client, max_requests=max_weather)
     except FetchStopped as e:
         logger.error(f"Garmin fetch stopped early, progress saved: {e}")
