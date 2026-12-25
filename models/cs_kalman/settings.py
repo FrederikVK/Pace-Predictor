@@ -25,6 +25,13 @@ END_HR_RPE9 = (
 )
 END_HR_RPE8 = 0.93  # ... with RPE 8
 END_HR_NO_RPE = 0.935  # ... with no RPE
+MIN_MINUTE_S = (
+    30  # a minute counts in the steadiness check with at least this much data
+)
+SLOW_MINUTE_FRAC = (
+    0.8  # "slow" minute: grade-adjusted speed below this share of the median
+)
+MAX_SLOW_SHARE = 0.05  # races here have <= 3 % slow minutes, interval sessions >= 9 %
 TRACK_DISTANCES_M = (400, 800, 1000, 1500, 1609.34, 2000, 3000, 5000, 10000)
 ROAD_DISTANCES_M = (5000, 10000, 21097.5, 42195)
 TRACK_SNAP, ROAD_SNAP = (
@@ -36,6 +43,8 @@ TRACK_SNAP, ROAD_SNAP = (
 T_STAR_S = 1800.0  # fatigue term starts after 30 min
 D_PRIME_PRIOR = (180.0, 0.5)  # median (m) and sd of log
 FATIGUE_PRIOR = (0.35, 1.0)  # median (m/s per ln unit) and sd of log
+
+MIN_EFFORT_CS = 0.5  # m/s; floor for the CS implied by an effort, so its log is finite
 
 # Load
 LOAD_TAU_D = 42  # days

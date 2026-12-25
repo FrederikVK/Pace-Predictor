@@ -45,9 +45,12 @@ class Inputs:
     start: dt.date  # monday-free: week 0 starts on the first reading's date
     n_weeks: int
     fitness: np.ndarray  # 42-day pulse-TSS per week
-    pulse_fit: dict  # alpha and gamma from hr_adjust
+    pulse_fit: dict  # alpha, gamma and centre values from hr_adjust
+    fitness_now: float | None = None  # 42-day load at the end of the last known day
 
     def __post_init__(self):
+        if self.fitness_now is None:
+            self.fitness_now = float(self.fitness[-1])
         o = self.obs
         days = (o["date"] - self.start).dt.total_days().to_numpy()
         self.week = days // 7
@@ -60,11 +63,23 @@ class Inputs:
         self.load_z = (self.fitness - settings.LOAD_CENTER) / settings.LOAD_SCALE
 
 
-def build_inputs() -> Inputs:
-    """Read the curated tables and build everything the model needs."""
+@dataclass
+class Data:
+    """The parts of the inputs that do not depend on the pulse fit."""
+
+    segments: pl.DataFrame  # steady segments, raw (from hr_adjust.segment_table)
+    max_efforts: pl.DataFrame
+    fitness: pl.DataFrame  # date, 42-day load at the end of the day
+
+
+def load_data() -> Data:
+    """Read the curated tables (streams_1s is local only)."""
     runs = pl.read_parquet(data_config.RUNS)
     streams = pl.read_parquet(
         data_config.STREAMS, columns=["activity_id", "timestamp", "heart_rate"]
+    )
+    streams_1s = pl.scan_parquet(data_config.STREAMS_1S).select(
+        "activity_id", "elapsed_s", "speed", "gap_factor"
     )
     segments = pl.read_parquet(data_config.STEADY_SEGMENTS)
     metrics = pl.read_parquet(data_config.RUN_METRICS)
@@ -74,21 +89,55 @@ def build_inputs() -> Inputs:
         .filter(pl.col("label") == "exclude")["activity_id"]
         .to_list()
     )  # data-quality flag only
+    return Data(
+        segments=hr_adjust.segment_table(segments, runs, metrics, streams),
+        max_efforts=observations.max_efforts(runs, streams, streams_1s, exclude),
+        fitness=load.daily_fitness(load.daily_load(load.load_runs(runs), daily)),
+    )
 
-    seg = hr_adjust.segment_table(segments, runs, metrics, streams)
-    fit = hr_adjust.fit_corrections(seg)
+
+def build_inputs(
+    data: Data | None = None,
+    cutoff: dt.date | None = None,
+    frame: tuple[dt.date, int] | None = None,
+) -> Inputs:
+    """Everything the model needs.
+
+    With ``cutoff`` (for a backtest) the pulse correction is fitted on segments before it,
+    and from the cutoff on the 42-day load is held at its last known value. ``frame`` fixes
+    week 0 and the number of weeks, so a backtest's weeks line up with the full fit.
+    """
+    data = data or load_data()
+    fit = hr_adjust.fit_corrections(data.segments, cutoff)
     pulse = observations.pulse_readings(
-        seg, hr_adjust.adjusted_hr(seg, fit), fit["alpha"]
+        data.segments, hr_adjust.adjusted_hr(data.segments, fit), fit["alpha"]
     )
-    best = observations.max_efforts(runs, streams, exclude)
     cols = ["activity_id", "date", "kind", "y", "src", "dist_m", "time_s"]
-    obs = pl.concat([pulse.select(cols), best.select(cols)]).sort("date", "kind")
-    start = obs["date"].min()
-    n_weeks = int((obs["date"].max() - start).days // 7) + 1
-    fitness = load.weekly_fitness(
-        load.daily_load(runs.filter(pl.col("usable")), daily), start, n_weeks
+    obs = pl.concat([pulse.select(cols), data.max_efforts.select(cols)]).sort(
+        "date", "kind"
     )
-    return Inputs(obs=obs, start=start, n_weeks=n_weeks, fitness=fitness, pulse_fit=fit)
+    if frame is None:
+        start = obs["date"].min()
+        n_weeks = int((obs["date"].max() - start).days // 7) + 1
+    else:
+        start, n_weeks = frame
+        obs = obs.filter(
+            pl.col("date").is_between(start, start + dt.timedelta(days=7 * n_weeks - 1))
+        )
+    fitness = load.weekly_fitness(data.fitness, start, n_weeks)
+    if cutoff is None:
+        fitness_now = float(data.fitness["fitness"][-1])
+    else:
+        fitness_now = load.fitness_on(data.fitness, cutoff - dt.timedelta(days=1))
+        fitness[max((cutoff - start).days // 7, 0) :] = fitness_now
+    return Inputs(
+        obs=obs,
+        start=start,
+        n_weeks=n_weeks,
+        fitness=fitness,
+        pulse_fit=fit,
+        fitness_now=fitness_now,
+    )
 
 
 def unpack(theta: np.ndarray) -> dict:
@@ -108,12 +157,17 @@ def unpack(theta: np.ndarray) -> dict:
     }
 
 
+def effort_log_cs(dist: np.ndarray, time: np.ndarray, q: dict) -> np.ndarray:
+    """log CS implied by maximal efforts, with CS floored at MIN_EFFORT_CS so log stays finite."""
+    cs = (np.asarray(dist) - q["d_prime"]) / np.asarray(time) + q["fatigue"] * np.log(
+        np.maximum(np.asarray(time) / settings.T_STAR_S, 1.0)
+    )
+    return np.log(np.maximum(cs, settings.MIN_EFFORT_CS))
+
+
 def _readings(q: dict, x: Inputs) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     mu = q["a"] + q["b"] * x.load_z
-    cs_eff = (x.dist - q["d_prime"]) / x.time + q["fatigue"] * np.log(
-        np.maximum(x.time / settings.T_STAR_S, 1.0)
-    )
-    y_max = np.log(np.maximum(cs_eff, 0.5))
+    y_max = effort_log_cs(x.dist, x.time, q)
     z = (
         np.where(x.is_max, y_max, x.y + q["k0"] + q["kw"] * x.wrist + q["kt"] * x.years)
         - mu[x.week]
@@ -255,7 +309,7 @@ def race_table(s: dict) -> pl.DataFrame:
 def forecast(s: dict, x: Inputs, daily_load: float, weeks: int) -> pl.DataFrame:
     """CS if the daily load is held at ``daily_load`` pulse-TSS for ``weeks`` weeks (load 42-day average, u forgotten)."""
     q = s["q"]
-    f0, u0, p0 = x.fitness[-1], s["filtered"][-1] - s["mu"][-1], s["filtered_var"][-1]
+    f0, u0, p0 = x.fitness_now, s["filtered"][-1] - s["mu"][-1], s["filtered_var"][-1]
     rows = []
     for h in range(weeks + 1):
         f = daily_load + (f0 - daily_load) * (1 - 1 / settings.LOAD_TAU_D) ** (7 * h)
@@ -285,14 +339,11 @@ def max_effort_table(s: dict, x: Inputs) -> pl.DataFrame:
     q = s["q"]
     o = x.obs.filter(pl.col("kind") == "max")
     w = x.week[x.is_max]
-    cs = [
-        curve.cs_from_effort(d, t, q["d_prime"], q["fatigue"])
-        for d, t in zip(o["dist_m"], o["time_s"], strict=True)
-    ]
+    lcs = effort_log_cs(o["dist_m"].to_numpy(), o["time_s"].to_numpy(), q)
     return o.select("date", "dist_m", "time_s").with_columns(
-        cs_effort_s=1000 / pl.Series(cs),
+        cs_effort_s=pl.Series(1000 / np.exp(lcs)),
         cs_model_s=pl.Series(1000 / np.exp(s["smooth"][w])),
-        diff_pct=pl.Series(100 * (np.log(cs) - s["smooth"][w])),
+        diff_pct=pl.Series(100 * (lcs - s["smooth"][w])),
     )
 
 
@@ -316,24 +367,40 @@ def params_table(theta: np.ndarray, s: dict) -> pl.DataFrame:
     )
 
 
-def backtest(x: Inputs, first_week: int = 56, step: int = 4, horizon: int = 12) -> dict:
-    """Honest test: refit on weeks before each origin, then score the next readings.
+def backtest(
+    x: Inputs,
+    data: Data | None = None,
+    first_week: int = 56,
+    step: int = 4,
+    horizon: int = 12,
+) -> dict:
+    """Out-of-sample test: at each origin, refit on data before it, then score what follows.
 
-    Returns the mean predictive log density per reading in the ``step`` weeks after each origin,
-    and the mean absolute error (%) of the weekly median reading 1..horizon weeks ahead.
+    Per origin the pulse correction and the model are refitted on earlier data only, and
+    the 42-day load is held at its value on the day before the origin. Returns the number
+    of origins, the mean predictive log density per reading in the ``step`` weeks after
+    each origin, and the mean absolute error (%) of the weekly median reading 1..horizon
+    weeks ahead. With too few weeks for one origin, log_density is NaN and mae_pct empty.
     """
-    ll, errs, theta = [], {h: [] for h in range(1, horizon + 1)}, None
-    for o in range(first_week, x.n_weeks - 2, step):
-        theta = fit(x, upto=o)
-        _, _, out = run_filter(theta, x)
-        ll.append(out["ll"][(x.week >= o) & (x.week < o + step)])
-        q, mu, outf = run_filter(theta, x, upto=o)
-        _, z, _ = _readings(q, x)
+    origins = list(range(first_week, x.n_weeks - 2, step))
+    if not origins:
+        return {"origins": 0, "log_density": math.nan, "mae_pct": {}}
+    data = data or load_data()
+    ll, errs = [], {h: [] for h in range(1, horizon + 1)}
+    for o in origins:
+        cutoff = x.start + dt.timedelta(days=7 * o)
+        xo = build_inputs(data, cutoff=cutoff, frame=(x.start, x.n_weeks))
+        theta = fit(xo, upto=o)
+        _, _, out = run_filter(theta, xo)
+        ll.append(out["ll"][(xo.week >= o) & (xo.week < o + step)])
+        q, _, outf = run_filter(theta, xo, upto=o)
+        _, z, _ = _readings(q, xo)
         for h in errs:
-            m = x.week == o - 1 + h
+            m = xo.week == o - 1 + h
             if m.any():
                 errs[h].append(100 * float(np.median(outf["pm"][m] - z[m])))
     return {
+        "origins": len(origins),
         "log_density": float(np.nanmean(np.concatenate(ll))),
         "mae_pct": {h: float(np.mean(np.abs(v))) for h, v in errs.items() if v},
     }

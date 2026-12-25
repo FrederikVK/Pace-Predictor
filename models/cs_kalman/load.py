@@ -8,6 +8,15 @@ import polars as pl
 from models.cs_kalman import settings
 
 
+def load_runs(runs: pl.DataFrame) -> pl.DataFrame:
+    """Runs that count towards load: usable ones, plus any other run with a pulse.
+
+    A run flagged for GPS trouble or as too short still loaded the body; without a pulse
+    there is no way to tell how much, so those are left out.
+    """
+    return runs.filter(pl.col("usable") | pl.col("avg_hr").is_not_null())
+
+
 def run_pulse_tss(runs: pl.DataFrame) -> pl.DataFrame:
     """Pulse-TSS per run from average pulse: hours * IF^2 * 100, IF = (HR - rest)/(LTHR - rest)."""
     med = runs["avg_hr"].median()
@@ -40,10 +49,25 @@ def ewm(x: np.ndarray, tau: float) -> np.ndarray:
     return out
 
 
-def weekly_fitness(load: pl.DataFrame, start: dt.date, n_weeks: int) -> np.ndarray:
+def daily_fitness(load: pl.DataFrame) -> pl.DataFrame:
+    """42-day load at the end of each calendar day."""
+    return load.select(
+        "date",
+        fitness=pl.Series(
+            ewm(load["load"].to_numpy().astype(float), settings.LOAD_TAU_D)
+        ),
+    )
+
+
+def weekly_fitness(fitness: pl.DataFrame, start: dt.date, n_weeks: int) -> np.ndarray:
     """42-day load averaged within each model week (week 0 starts at ``start``)."""
-    f = ewm(load["load"].to_numpy().astype(float), settings.LOAD_TAU_D)
-    w = (load["date"] - start).dt.total_days().to_numpy() // 7
+    f = fitness["fitness"].to_numpy()
+    w = (fitness["date"] - start).dt.total_days().to_numpy() // 7
     ok = (w >= 0) & (w < n_weeks)
     n = np.bincount(w[ok], minlength=n_weeks)
     return np.bincount(w[ok], f[ok], minlength=n_weeks) / np.maximum(n, 1)
+
+
+def fitness_on(fitness: pl.DataFrame, day: dt.date) -> float:
+    """42-day load at the end of the last day up to and including ``day``."""
+    return float(fitness.filter(pl.col("date") <= day)["fitness"][-1])

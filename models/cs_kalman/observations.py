@@ -1,4 +1,4 @@
-"""One reading of CS per run: pulse runs below 0.90 HRmax, and maximal efforts found by RPE and finishing pulse."""
+"""One reading of CS per run: pulse runs below 0.90 HRmax, and steady maximal efforts found by RPE and finishing pulse."""
 
 import numpy as np
 import polars as pl
@@ -66,10 +66,55 @@ def is_max_effort(rpe: pl.Expr, end_hr: pl.Expr, duration_s: pl.Expr) -> pl.Expr
     )
 
 
+def effort_profile(streams_1s: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
+    """Per activity: how hilly it was, and whether it was one steady effort.
+
+    ``gap_ratio`` is grade-adjusted over raw distance (Minetti factor from the DEM grade; 1.0
+    without DEM). ``slow_share`` is the share of time in whole minutes whose grade-adjusted
+    speed is well below the median minute: warm-ups, cool-downs and interval recoveries.
+    """
+    gap_v = pl.col("speed") * pl.col("gap_factor").fill_null(1.0)
+    minutes = (
+        streams_1s.lazy()
+        .group_by("activity_id", minute=pl.col("elapsed_s") // 60)
+        .agg(n=pl.col("speed").count(), v=gap_v.mean(), raw=pl.col("speed").sum())
+        .with_columns(gap=pl.col("v") * pl.col("n"))
+    )
+    return (
+        minutes.group_by("activity_id")
+        .agg(
+            gap_ratio=pl.col("gap").sum() / pl.col("raw").sum(),
+            slow_share=(
+                pl.col("n")
+                .filter(
+                    (pl.col("n") >= settings.MIN_MINUTE_S)
+                    & (
+                        pl.col("v")
+                        < settings.SLOW_MINUTE_FRAC
+                        * pl.col("v")
+                        .filter(pl.col("n") >= settings.MIN_MINUTE_S)
+                        .median()
+                    )
+                )
+                .sum()
+                / pl.col("n").filter(pl.col("n") >= settings.MIN_MINUTE_S).sum()
+            ),
+        )
+        .collect()
+    )
+
+
 def max_efforts(
-    runs: pl.DataFrame, streams: pl.DataFrame, exclude_ids: list[int]
+    runs: pl.DataFrame,
+    streams: pl.DataFrame,
+    streams_1s: pl.DataFrame | pl.LazyFrame,
+    exclude_ids: list[int],
 ) -> pl.DataFrame:
-    """Maximal efforts with their (snapped) distance and time. No race labels are used."""
+    """Steady maximal efforts with their grade-adjusted (snapped) distance and time.
+
+    The whole activity is the effort, so sessions with warm-up, cool-down or intervals
+    recorded in it are dropped by the steadiness check. No race labels are used.
+    """
     r = runs.filter(
         pl.col("usable"),
         pl.col("duration_s").is_between(settings.MAX_MIN_S, settings.MAX_MAX_S),
@@ -82,8 +127,17 @@ def max_efforts(
         on="activity_id",
     )
     r = r.filter(is_max_effort(pl.col("rpe"), pl.col("end_hr"), pl.col("duration_s")))
+    profile = effort_profile(
+        streams_1s.lazy().filter(
+            pl.col("activity_id").is_in(r["activity_id"].implode())
+        )
+    )
+    r = r.join(profile, on="activity_id").filter(
+        pl.col("slow_share") <= settings.MAX_SLOW_SHARE
+    )
     dist = [
         snap_distance(x["distance_km"] * 1000, x["activity_type"] == "track_running")
+        * x["gap_ratio"]
         for x in r.iter_rows(named=True)
     ]
     return r.select(

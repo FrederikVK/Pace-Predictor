@@ -9,7 +9,8 @@ The model, in one line per part:
   pulse line, after the pulse is corrected for heat, duration, prior intensity and fatigue.
   Its calibration may differ by sensor and drift slowly in time; a few odd runs get less weight
   (a two-part noise mixture).
-* Maximal efforts (RPE >= 9, or RPE 8 with a high finishing pulse) are direct points on the curve.
+* Maximal efforts (RPE >= 9, or RPE 8 with a high finishing pulse) run at an even pace are direct
+  points on the curve, with their distance grade-adjusted.
 
 Modules: ``hr_adjust`` (pulse correction), ``observations`` (one reading per run), ``load``
 (training load), ``kalman`` (filter and smoother), ``curve`` (race times), ``model`` (fit,

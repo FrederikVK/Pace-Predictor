@@ -6,6 +6,8 @@ v_GAP = beta_block * ((HR - X @ gamma) / HRmax - alpha), so the block absorbs ch
 CTL is left out on purpose: its effect on the pulse is the change in form we want to measure.
 """
 
+import datetime as dt
+
 import numpy as np
 import polars as pl
 from scipy.optimize import minimize
@@ -54,7 +56,7 @@ def segment_table(
     metrics: pl.DataFrame,
     streams: pl.DataFrame,
 ) -> pl.DataFrame:
-    """Steady segments with GAP speed, covariates, 28-day block and run weight."""
+    """Steady segments with GAP speed, the raw inputs to the covariates, and run weight."""
     d = (
         segments.join(
             runs.select("activity_id", "temp_c", "hr_cadence_lock", "usable"),
@@ -78,28 +80,53 @@ def segment_table(
         / 3.6
         * minetti_gap_factor(d["grade"].fill_null(0).to_numpy())
     )
-    start = d["date"].min()
-    prior_med = float(np.median(d["prior_10min_frac"].to_numpy()))
-    atl_mean = float(d["ATL_all"].mean())
-    d = d.with_columns(
-        gap_ms=pl.Series(gap),
+    return d.with_columns(
+        gap_ms=pl.Series(gap), w=1 / pl.len().over("activity_id").sqrt()
+    )
+
+
+def reference(d: pl.DataFrame) -> dict:
+    """Centre values for the covariates, taken from the segments the fit sees."""
+    return {
+        "prior_med": float(np.median(d["prior_10min_frac"].to_numpy())),
+        "atl_mean": float(d["ATL_all"].mean()),
+    }
+
+
+def add_covariates(d: pl.DataFrame, ref: dict) -> pl.DataFrame:
+    """The covariates in COVARIATES, scaled so one unit is a natural step."""
+    return d.with_columns(
         heat=(pl.col("temp_c") - 18).clip(lower_bound=0),
         cold=(-pl.col("temp_c")).clip(lower_bound=0),
         duration=((pl.col("start_offset_s") + pl.col("duration_s") / 2) / 60 - 20) / 10,
-        prior_10min=(pl.col("prior_10min_frac") - prior_med) / 0.05,
+        prior_10min=(pl.col("prior_10min_frac") - ref["prior_med"]) / 0.05,
         hard_before=pl.col("hard_before_min") / 10,
-        atl=(pl.col("ATL_all") - atl_mean) / 10,
+        atl=(pl.col("ATL_all") - ref["atl_mean"]) / 10,
         wrist=(pl.col("hr_source") == "wrist").cast(pl.Float64),
-        block=((pl.col("date") - start).dt.total_days() // settings.BLOCK_DAYS),
-        w=1 / pl.len().over("activity_id").sqrt(),
-    )
-    return d.filter(pl.len().over("block") >= 15).with_columns(
-        block=pl.col("block").rank("dense").cast(pl.Int64) - 1
     )
 
 
-def fit_corrections(d: pl.DataFrame) -> dict:
-    """Fit alpha and the corrections gamma (bpm per unit of each covariate)."""
+def with_blocks(d: pl.DataFrame) -> pl.DataFrame:
+    """28-day blocks counted from the first segment; blocks with under 15 segments are dropped."""
+    start = d["date"].min()
+    return (
+        d.with_columns(
+            block=(pl.col("date") - start).dt.total_days() // settings.BLOCK_DAYS
+        )
+        .filter(pl.len().over("block") >= 15)
+        .with_columns(block=pl.col("block").rank("dense").cast(pl.Int64) - 1)
+    )
+
+
+def fit_corrections(segments: pl.DataFrame, cutoff: dt.date | None = None) -> dict:
+    """Fit alpha and the corrections gamma (bpm per unit of each covariate).
+
+    Only segments dated before ``cutoff`` are used, centre values included, so a backtest
+    origin never sees the pulse of later runs.
+    """
+    train = segments if cutoff is None else segments.filter(pl.col("date") < cutoff)
+    ref = reference(train)
+    d = with_blocks(add_covariates(train, ref))
     hr, v, w = d["heart_rate"].to_numpy(), d["gap_ms"].to_numpy(), d["w"].to_numpy()
     x = d.select(COVARIATES).to_numpy()
     b = d["block"].to_numpy()
@@ -123,12 +150,12 @@ def fit_corrections(d: pl.DataFrame) -> dict:
     return {
         "alpha": float(o.x[0]),
         "gamma": dict(zip(COVARIATES, o.x[1:].tolist(), strict=True)),
+        "ref": ref,
     }
 
 
 def adjusted_hr(d: pl.DataFrame, fit: dict) -> pl.Series:
     """Pulse corrected to the standard day."""
     g = np.array([fit["gamma"][c] for c in COVARIATES])
-    return pl.Series(
-        "hr_adj", d["heart_rate"].to_numpy() - d.select(COVARIATES).to_numpy() @ g
-    )
+    x = add_covariates(d, fit["ref"]).select(COVARIATES).to_numpy()
+    return pl.Series("hr_adj", d["heart_rate"].to_numpy() - x @ g)

@@ -5,7 +5,15 @@ import numpy as np
 import polars as pl
 import pytest
 
-from models.cs_kalman import curve, kalman, load, model, observations, settings
+from models.cs_kalman import (
+    curve,
+    hr_adjust,
+    kalman,
+    load,
+    model,
+    observations,
+    settings,
+)
 
 
 def test_race_time_inverts_the_curve():
@@ -19,6 +27,17 @@ def test_race_time_inverts_the_curve():
 def test_fatigue_only_beyond_thirty_minutes():
     assert curve.max_speed(600, 4.0, 200, 0.5) == pytest.approx(4.0 + 200 / 600)
     assert curve.max_speed(3600, 4.0, 200, 0.5) < 4.0 + 200 / 3600
+
+
+def test_race_time_stays_on_the_rising_part_of_the_curve():
+    cs, dp, a = 4.0, 200.0, 1.5  # distance peaks near 2.6 h
+    peak = curve.longest_useful_time(cs, a)
+    assert peak == pytest.approx(settings.T_STAR_S * math.exp(cs / a - 1))
+    d_max = curve.max_speed(peak, cs, dp, a) * peak
+    t = curve.race_time(0.95 * d_max, cs, dp, a)
+    assert t < peak
+    assert curve.max_speed(t, cs, dp, a) * t == pytest.approx(0.95 * d_max, rel=1e-6)
+    assert curve.race_time(1.05 * d_max, cs, dp, a) == math.inf
 
 
 def test_ewm_constant_and_time_constant():
@@ -98,6 +117,112 @@ def test_end_pulse_uses_the_last_minute():
     assert e * settings.HR_MAX == pytest.approx((120 + 12 * 180) / 13)
 
 
+def test_effort_profile_flags_uneven_sessions_and_adjusts_for_grade():
+    def run(aid, speed, gap=1.0):
+        n = len(speed)
+        return pl.DataFrame(
+            {
+                "activity_id": [aid] * n,
+                "elapsed_s": list(range(n)),
+                "speed": speed,
+                "gap_factor": [gap] * n,
+            }
+        )
+
+    steady = [3.5] * 1200
+    intervals = ([4.5] * 180 + [2.5] * 120) * 6
+    st = pl.concat([run(1, steady), run(2, intervals), run(3, steady, 1.05)])
+    p = observations.effort_profile(st).sort("activity_id")
+    assert p["slow_share"].to_list() == pytest.approx([0.0, 0.4, 0.0])
+    assert p["gap_ratio"].to_list() == pytest.approx([1.0, 1.0, 1.05])
+
+
+def test_effort_log_cs_is_finite_below_d_prime():
+    q = {"d_prime": 300.0, "fatigue": 0.35}
+    lcs = model.effort_log_cs(np.array([250.0, 5000.0]), np.array([120.0, 1200.0]), q)
+    assert np.isfinite(lcs).all()
+    assert lcs[0] == pytest.approx(math.log(settings.MIN_EFFORT_CS))
+
+
+def test_load_counts_unusable_runs_with_a_pulse():
+    runs = pl.DataFrame(
+        {"usable": [True, False, False, True], "avg_hr": [150.0, 160.0, None, None]}
+    )
+    assert load.load_runs(runs)["avg_hr"].to_list() == [150.0, 160.0, None]
+
+
+def _segments(n_runs=50, seed=3):
+    """Raw steady segments, as hr_adjust.segment_table returns them."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for i in range(n_runs):
+        day = dt.date(2024, 1, 1) + dt.timedelta(days=4 * i)
+        temp = float(rng.uniform(-5, 28))
+        for k in range(10):
+            v = float(rng.uniform(2.9, 4.0))
+            frac = 0.17 + v / 6.2 + 0.002 * max(temp - 18, 0)
+            rows.append(
+                {
+                    "activity_id": i,
+                    "date": day,
+                    "start_offset_s": 300 * k,
+                    "duration_s": 240,
+                    "heart_rate": settings.HR_MAX * frac + float(rng.normal(0, 2)),
+                    "gap_ms": v,
+                    "w": 1 / math.sqrt(10),
+                    "temp_c": temp,
+                    "prior_10min_frac": float(rng.uniform(0.7, 0.8)),
+                    "hard_before_min": 0.0,
+                    "ATL_all": float(rng.uniform(20, 60)),
+                    "hr_source": "external",
+                }
+            )
+    return pl.DataFrame(rows)
+
+
+def test_pulse_fit_ignores_segments_after_the_cutoff():
+    seg = _segments()
+    cutoff = dt.date(2024, 5, 1)
+    later = pl.col("date") >= cutoff
+    changed = seg.with_columns(
+        heart_rate=pl.when(later)
+        .then(pl.col("heart_rate") + 20)
+        .otherwise("heart_rate"),
+        ATL_all=pl.when(later).then(pl.col("ATL_all") * 2).otherwise("ATL_all"),
+    )
+    assert hr_adjust.fit_corrections(seg, cutoff) == hr_adjust.fit_corrections(
+        changed, cutoff
+    )
+    assert hr_adjust.fit_corrections(seg) != hr_adjust.fit_corrections(changed)
+
+
+def test_inputs_before_a_cutoff_hold_the_load():
+    seg = _segments()
+    days = pl.date_range(dt.date(2023, 12, 1), dt.date(2024, 9, 1), eager=True)
+    fitness = pl.DataFrame({"date": days, "fitness": np.linspace(20, 60, len(days))})
+    efforts = pl.DataFrame(
+        schema={
+            "activity_id": pl.Int64,
+            "date": pl.Date,
+            "kind": pl.String,
+            "y": pl.Float64,
+            "src": pl.String,
+            "dist_m": pl.Float64,
+            "time_s": pl.Float64,
+        }
+    )
+    data = model.Data(segments=seg, max_efforts=efforts, fitness=fitness)
+    full = model.build_inputs(data)
+    assert full.fitness_now == pytest.approx(60.0)
+    o = 12
+    cutoff = full.start + dt.timedelta(days=7 * o)
+    x = model.build_inputs(data, cutoff=cutoff, frame=(full.start, full.n_weeks))
+    held = load.fitness_on(fitness, cutoff - dt.timedelta(days=1))
+    assert x.n_weeks == full.n_weeks and x.fitness_now == held
+    assert np.allclose(x.fitness[:o], full.fitness[:o])
+    assert np.all(x.fitness[o:] == held)
+
+
 def _synthetic_inputs(seed=1):
     rng = np.random.default_rng(seed)
     n_weeks = 100
@@ -160,6 +285,14 @@ def test_model_recovers_level_and_load_effect():
     assert races["time_s"].is_sorted() and (races["fast_s"] < races["time_s"]).all()
     fc = model.forecast(s, x, daily_load=60.0, weeks=8)
     assert fc["cs_pace_s"][-1] < fc["cs_pace_s"][0]  # more load, faster
+    x.fitness_now = 47.0
+    assert model.forecast(s, x, daily_load=60.0, weeks=2)["fitness_tss"][0] == 47.0
+
+
+def test_backtest_with_too_few_weeks_returns_nothing():
+    x, _, _ = _synthetic_inputs()
+    bt = model.backtest(x, first_week=x.n_weeks)
+    assert bt["origins"] == 0 and math.isnan(bt["log_density"]) and bt["mae_pct"] == {}
 
 
 @pytest.mark.slow

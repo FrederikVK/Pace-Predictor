@@ -1,7 +1,7 @@
 """Fit the CS Kalman model and write its outputs to models/output/.
 
 uv run python -m models.cs_kalman.run              # fit and export
-uv run python -m models.cs_kalman.run --backtest   # also the honest backtest (a few minutes)
+uv run python -m models.cs_kalman.run --backtest   # also the out-of-sample backtest (slow)
 """
 
 import argparse
@@ -14,13 +14,16 @@ OUT = Path("models/output")
 
 
 def fmt(s: float) -> str:
+    if not math.isfinite(s):
+        return "-"
     s = round(s)
     h, m, r = s // 3600, s % 3600 // 60, s % 60
     return f"{h}:{m:02d}:{r:02d}" if h else f"{m}:{r:02d}"
 
 
 def main(backtest: bool = False) -> None:
-    x = model.build_inputs()
+    data = model.load_data()
+    x = model.build_inputs(data)
     print(
         f"{x.obs.filter(x.obs['kind'] == 'pulse').height} pulse runs, {int(x.is_max.sum())} maximal efforts, {x.n_weeks} weeks"
     )
@@ -45,9 +48,12 @@ def main(backtest: bool = False) -> None:
             f"  {r['distance']:14s} {fmt(r['time_s']):>8s}  ({fmt(r['fast_s'])}-{fmt(r['slow_s'])}, {r['kind']})"
         )
     if backtest:
-        bt = model.backtest(x)
+        bt = model.backtest(x, data)
+        if not bt["origins"]:
+            print("backtest skipped: too few weeks of data for one origin")
+            return
         print(
-            f"backtest: log density {bt['log_density']:.3f} per reading; weekly level MAE "
+            f"backtest ({bt['origins']} origins): log density {bt['log_density']:.3f} per reading; weekly level MAE "
             + ", ".join(
                 f"{h} wk {v:.1f} %"
                 for h, v in bt["mae_pct"].items()
