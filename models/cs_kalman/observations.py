@@ -9,7 +9,10 @@ from models.cs_kalman import settings
 def pulse_readings(
     segments: pl.DataFrame, hr_adj: pl.Series, alpha: float
 ) -> pl.DataFrame:
-    """y = mean over the run's segments of log v_GAP - log(HR_adj/HRmax - alpha); equals log CS - log(phi - alpha) + noise."""
+    """y = mean over the run's segments of log v_GAP - log(HR_adj/HRmax - alpha); equals log CS - log(phi - alpha) + noise.
+
+    Segments whose corrected pulse fraction is at or below alpha have no finite y and are dropped.
+    """
     return (
         segments.with_columns(hr_adj)
         .filter(pl.col("hr_adj") / settings.HR_MAX < settings.HR_OBS_MAX)
@@ -17,6 +20,7 @@ def pulse_readings(
             y=pl.col("gap_ms").log()
             - (pl.col("hr_adj") / settings.HR_MAX - alpha).log()
         )
+        .filter(pl.col("y").is_finite())
         .group_by("activity_id")
         .agg(
             date=pl.col("date").first(),

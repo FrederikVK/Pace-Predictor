@@ -157,11 +157,88 @@ def test_effort_profile_flags_uneven_sessions_and_adjusts_for_grade():
     assert p["gap_ratio"].to_list() == pytest.approx([1.0, 1.0, 1.05])
 
 
-def test_effort_log_cs_is_finite_below_d_prime():
+def test_effort_log_cs_is_finite_and_sloped_below_d_prime():
     q = {"d_prime": 300.0, "fatigue": 0.35}
-    lcs = model.effort_log_cs(np.array([250.0, 5000.0]), np.array([120.0, 1200.0]), q)
+    t = np.full(4, 120.0)
+    lcs = model.effort_log_cs(np.array([5000.0, 400.0, 250.0, 200.0]), t, q)
     assert np.isfinite(lcs).all()
-    assert lcs[0] == pytest.approx(math.log(settings.MIN_EFFORT_CS))
+    assert lcs[0] == pytest.approx(math.log(4700 / 120))
+    assert lcs[1] > lcs[2] > lcs[3]  # no flat floor: a larger D' always costs more
+    # value and slope match log at the switch point
+    c0 = settings.EFFORT_CS_LOG_MIN
+    d0 = 300 + c0 * 120
+    at = model.effort_log_cs(np.array([d0 - 1e-3, d0 + 1e-3]), np.full(2, 120.0), q)
+    assert at[0] == pytest.approx(math.log(c0), abs=1e-4)
+    assert at[0] == pytest.approx(at[1], abs=1e-4)
+
+
+def test_pulse_readings_drop_non_finite_values():
+    seg = pl.DataFrame(
+        {
+            "activity_id": [1, 1, 2],
+            "date": [dt.date(2025, 1, 1)] * 2 + [dt.date(2025, 1, 2)],
+            "gap_ms": [3.5, 3.5, 3.5],
+            "hr_source": ["external"] * 3,
+        }
+    )
+    alpha = 0.2
+    hr = pl.Series("hr_adj", [0.75, 0.1, 0.15]) * settings.HR_MAX  # last two <= alpha
+    r = observations.pulse_readings(seg, hr, alpha)
+    assert r["activity_id"].to_list() == [1]
+    assert r["y"][0] == pytest.approx(math.log(3.5) - math.log(0.75 - alpha))
+
+
+def test_extreme_parameters_are_penalized_not_raised():
+    x, _, _ = _synthetic_inputs()
+    theta = np.array([model.START[k] for k in model.PARAMS])
+    for name, value in [
+        ("logit_rho", 800.0),
+        ("logit_outlier", 800.0),
+        ("log_sd_form", 800.0),
+    ]:
+        t = theta.copy()
+        t[model.PARAMS.index(name)] = value
+        v = model.neg_log_posterior(t, x)
+        assert np.isfinite(v)
+
+
+def test_inputs_reject_non_finite_pulse_readings():
+    x, _, _ = _synthetic_inputs()
+    bad = x.obs.with_columns(
+        y=pl.when(pl.int_range(pl.len()) == 3).then(float("nan")).otherwise("y")
+    )
+    with pytest.raises(ValueError):
+        model.Inputs(
+            obs=bad, start=x.start, n_weeks=x.n_weeks, fitness=x.fitness, pulse_fit={}
+        )
+
+
+def test_daily_load_covers_runs_outside_the_daily_table():
+    day = dt.date(2025, 1, 1)
+    daily = pl.DataFrame(
+        {"date": [day, day + dt.timedelta(days=1)], "other_hrtss": [10.0, 0.0]}
+    )
+    runs = pl.DataFrame(
+        {
+            "activity_id": [1, 2],
+            "date": [day - dt.timedelta(days=2), day + dt.timedelta(days=3)],
+            "duration_s": [3600.0, 3600.0],
+            "avg_hr": [140.0, 140.0],
+        }
+    )
+    streams = pl.DataFrame(
+        schema={
+            "activity_id": pl.Int64,
+            "timestamp": pl.Datetime("us"),
+            "heart_rate": pl.Float64,
+        }
+    )
+    rest = pl.DataFrame(schema={"date": pl.Date, "rhr": pl.Float64})
+    d = load.daily_load(runs, streams, rest, daily)
+    assert d["date"].to_list() == [day + dt.timedelta(days=k) for k in range(-2, 4)]
+    assert (
+        d["load"][0] > 0 and d["load"][-1] > 0 and d["load"][2] == pytest.approx(10.0)
+    )
 
 
 def test_load_counts_unusable_runs_with_a_pulse():

@@ -44,12 +44,17 @@ T_STAR_S = 1800.0  # fatigue term starts after 30 min
 D_PRIME_PRIOR = (180.0, 0.5)  # median (m) and sd of log
 FATIGUE_PRIOR = (0.35, 1.0)  # median (m/s per ln unit) and sd of log
 
-MIN_EFFORT_CS = 0.5  # m/s; floor for the CS implied by an effort, so its log is finite
+EFFORT_CS_LOG_MIN = (
+    1.0  # m/s; below this an effort's log CS goes on linearly (see effort_log_cs)
+)
 
 # Load
 LOAD_TAU_D = 42  # days
 MAX_SAMPLE_GAP_S = 10  # a longer gap between pulse samples is a pause: count 10 s of it
 LOAD_CENTER, LOAD_SCALE = 40.0, 10.0  # mu uses (L - 40) / 10
+
+# Fit
+THETA_BOUND = 20.0  # unconstrained parameters are clipped to +-this before transforms
 
 # Noise
 MAX_EFFORT_SD = 0.02  # race-day spread of a maximal effort (log CS)

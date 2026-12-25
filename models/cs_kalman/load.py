@@ -77,12 +77,19 @@ def daily_load(
     rest: pl.DataFrame,
     daily: pl.DataFrame,
 ) -> pl.DataFrame:
-    """Pulse-TSS per calendar day: runs plus other sports (``other_hrtss`` from daily_load)."""
+    """Pulse-TSS per calendar day: runs plus other sports (``other_hrtss`` from daily_load).
+
+    Every day from the first to the last of either table is present (the EWM steps one day
+    per row), so runs outside daily_load's dates still count.
+    """
     run_day = (
         run_pulse_tss(runs, streams, rest).group_by("date").agg(pl.col("tss").sum())
     )
+    first = min(daily["date"].min(), run_day["date"].min())
+    last = max(daily["date"].max(), run_day["date"].max())
+    days = pl.DataFrame({"date": pl.date_range(first, last, "1d", eager=True)})
     return (
-        daily.select("date", "other_hrtss")
+        days.join(daily.select("date", "other_hrtss"), on="date", how="left")
         .join(run_day, on="date", how="left")
         .fill_null(0.0)
         .sort("date")

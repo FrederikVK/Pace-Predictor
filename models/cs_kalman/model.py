@@ -49,6 +49,9 @@ class Inputs:
     fitness_now: float | None = None  # 42-day load at the end of the last known day
 
     def __post_init__(self):
+        pulse_y = self.obs.filter(pl.col("kind") == "pulse")["y"]
+        if not pulse_y.is_finite().all() or not np.isfinite(self.fitness).all():
+            raise ValueError("pulse readings and fitness must be finite")
         if self.fitness_now is None:
             self.fitness_now = float(self.fitness[-1])
         o = self.obs
@@ -150,6 +153,9 @@ def build_inputs(
 
 
 def unpack(theta: np.ndarray) -> dict:
+    """Model parameters from the unconstrained vector, clipped to +-THETA_BOUND first so the
+    transforms cannot overflow or round rho and the outlier share to exactly 1."""
+    theta = np.clip(theta, -settings.THETA_BOUND, settings.THETA_BOUND)
     p = dict(zip(PARAMS, theta, strict=True))
     return {
         "a": p["a"],
@@ -167,11 +173,17 @@ def unpack(theta: np.ndarray) -> dict:
 
 
 def effort_log_cs(dist: np.ndarray, time: np.ndarray, q: dict) -> np.ndarray:
-    """log CS implied by maximal efforts, with CS floored at MIN_EFFORT_CS so log stays finite."""
+    """log CS implied by maximal efforts.
+
+    Below EFFORT_CS_LOG_MIN (far below any real CS, e.g. when a trial D' passes the
+    distance) log is continued by its tangent line, so the value stays finite and the
+    gradient never vanishes.
+    """
     cs = (np.asarray(dist) - q["d_prime"]) / np.asarray(time) + q["fatigue"] * np.log(
         np.maximum(np.asarray(time) / settings.T_STAR_S, 1.0)
     )
-    return np.log(np.maximum(cs, settings.MIN_EFFORT_CS))
+    c0 = settings.EFFORT_CS_LOG_MIN
+    return np.where(cs >= c0, np.log(np.maximum(cs, c0)), math.log(c0) + (cs - c0) / c0)
 
 
 def _readings(q: dict, x: Inputs) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -207,9 +219,15 @@ def run_filter(
 
 def neg_log_posterior(theta: np.ndarray, x: Inputs, upto: int | None = None) -> float:
     """Minus (predictive log likelihood + weak, generic priors)."""
-    q, _, out = run_filter(theta, x, upto)
+    try:
+        q, _, out = run_filter(theta, x, upto)
+    except (
+        ArithmeticError,
+        ValueError,
+    ):  # a numerical failure at an extreme trial point
+        return 1e12
     sel = x.week < (x.n_weeks if upto is None else upto)
-    v = -np.nansum(out["ll"][sel])
+    v = -np.sum(out["ll"][sel])  # any NaN makes v non-finite and is penalized below
     p = dict(zip(PARAMS, theta, strict=True))
     v += (
         0.5
@@ -420,6 +438,6 @@ def backtest(
                 errs[h].append(100 * float(np.median(outf["pm"][m] - z[m])))
     return {
         "origins": len(origins),
-        "log_density": float(np.nanmean(np.concatenate(ll))),
+        "log_density": float(np.mean(np.concatenate(ll))),
         "mae_pct": {h: float(np.mean(np.abs(v))) for h, v in errs.items() if v},
     }
