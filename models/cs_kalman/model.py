@@ -227,9 +227,17 @@ def neg_log_posterior(theta: np.ndarray, x: Inputs, upto: int | None = None) -> 
     return float(v) if np.isfinite(v) else 1e12
 
 
-def fit(x: Inputs, upto: int | None = None) -> np.ndarray:
-    theta = np.array([START[k] for k in PARAMS])
+def fit(
+    x: Inputs,
+    upto: int | None = None,
+    theta0: np.ndarray | None = None,
+    polish: bool = True,
+) -> np.ndarray:
+    """Posterior mode: L-BFGS-B from ``theta0`` (default START), then a Nelder-Mead polish."""
+    theta = np.array([START[k] for k in PARAMS]) if theta0 is None else theta0
     o = minimize(neg_log_posterior, theta, args=(x, upto), method="L-BFGS-B")
+    if not polish:
+        return o.x
     o = minimize(
         neg_log_posterior,
         o.x,
@@ -377,7 +385,9 @@ def backtest(
     """Out-of-sample test: at each origin, refit on data before it, then score what follows.
 
     Per origin the pulse correction and the model are refitted on earlier data only, and
-    the 42-day load is held at its value on the day before the origin. Returns the number
+    the 42-day load is held at its value on the day before the origin. Each fit starts from
+    the previous origin's parameters (fitted on a subset of the same past) and skips the
+    Nelder-Mead polish, which moves the log density by well under 0.01. Returns the number
     of origins, the mean predictive log density per reading in the ``step`` weeks after
     each origin, and the mean absolute error (%) of the weekly median reading 1..horizon
     weeks ahead. With too few weeks for one origin, log_density is NaN and mae_pct empty.
@@ -386,11 +396,11 @@ def backtest(
     if not origins:
         return {"origins": 0, "log_density": math.nan, "mae_pct": {}}
     data = data or load_data()
-    ll, errs = [], {h: [] for h in range(1, horizon + 1)}
+    ll, errs, theta = [], {h: [] for h in range(1, horizon + 1)}, None
     for o in origins:
         cutoff = x.start + dt.timedelta(days=7 * o)
         xo = build_inputs(data, cutoff=cutoff, frame=(x.start, x.n_weeks))
-        theta = fit(xo, upto=o)
+        theta = fit(xo, upto=o, theta0=theta, polish=False)
         _, _, out = run_filter(theta, xo)
         ll.append(out["ll"][(xo.week >= o) & (xo.week < o + step)])
         q, _, outf = run_filter(theta, xo, upto=o)
