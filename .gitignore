@@ -27,6 +27,7 @@ plans/
 .venv/
 .ruff_cache/
 .pytest_cache/
+__pycache__/
 
 # Reference outputs of the old pandas pipeline (local only)
 tests/golden/
