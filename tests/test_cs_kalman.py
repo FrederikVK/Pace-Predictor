@@ -73,6 +73,26 @@ def test_filter_and_smoother_track_the_state():
     assert 0.8 < cover < 0.97
 
 
+def test_compiled_filter_matches_plain_python():
+    rng = np.random.default_rng(4)
+    week = np.sort(rng.integers(0, 40, 200))
+    z = rng.normal(0, 0.05, 200)
+    r = rng.uniform(0.02, 0.06, 200) ** 2
+    robust = rng.random(200) < 0.8
+    args = (week, z, r, robust, 0.8, 0.02, 0.05, 5.0, 45, 30)
+    out = kalman.kalman_filter(*args)
+    ref = kalman._filter.py_func(*args)
+    for got, want in zip(
+        [out[k] for k in ("ll", "pm", "pv", "up", "Pp", "uf", "Pf")], ref, strict=True
+    ):
+        assert np.allclose(got, want, rtol=1e-12, atol=1e-15, equal_nan=True)
+    us, ps = kalman.rts_smoother(out, 0.8)
+    us_ref, ps_ref = kalman._smooth.py_func(
+        out["uf"], out["Pf"], out["up"], out["Pp"], 0.8
+    )
+    assert np.allclose(us, us_ref) and np.allclose(ps, ps_ref)
+
+
 def test_robust_noise_resists_an_outlier():
     week = np.array([0, 0, 0, 0, 0])
     z = np.array([0.0, 0.01, -0.01, 0.0, 0.6])  # last reading is way off

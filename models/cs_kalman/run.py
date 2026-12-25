@@ -1,7 +1,7 @@
 """Fit the CS Kalman model and write its outputs to models/output/.
 
 uv run python -m models.cs_kalman.run              # fit and export
-uv run python -m models.cs_kalman.run --backtest   # also the out-of-sample backtest (~2 min)
+uv run python -m models.cs_kalman.run --backtest   # also the out-of-sample backtest (~20 s)
 """
 
 import argparse
