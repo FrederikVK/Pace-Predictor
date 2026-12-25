@@ -17,19 +17,70 @@ def load_runs(runs: pl.DataFrame) -> pl.DataFrame:
     return runs.filter(pl.col("usable") | pl.col("avg_hr").is_not_null())
 
 
-def run_pulse_tss(runs: pl.DataFrame) -> pl.DataFrame:
-    """Pulse-TSS per run from average pulse: hours * IF^2 * 100, IF = (HR - rest)/(LTHR - rest)."""
+def resting_hr(wellness: pl.DataFrame | None) -> pl.DataFrame:
+    """Resting HR per date: the previous day's value, as other sports use it in daily_load."""
+    if wellness is None or not wellness.height:
+        return pl.DataFrame(schema={"date": pl.Date, "rhr": pl.Float64})
+    return wellness.select("date", rhr="resting_hr_prev_day").drop_nulls()
+
+
+def run_pulse_tss(
+    runs: pl.DataFrame, streams: pl.DataFrame, rest: pl.DataFrame
+) -> pl.DataFrame:
+    """Pulse-TSS per run: hours * mean(IF^2) * 100, IF = (HR - rest) / (LTHR - rest).
+
+    The mean of IF^2 is time-weighted over the samples with a pulse, so hard parts count
+    more than in IF^2 of the average pulse. Resting HR is that day's (``rest``), else
+    HR_REST. A run with no pulse samples uses its average pulse, or the median one.
+    """
     med = runs["avg_hr"].median()
-    intensity = (
-        (pl.col("avg_hr").fill_null(med) - settings.HR_REST)
-        / (settings.LTHR - settings.HR_REST)
-    ).clip(0, 1.5)
-    return runs.select("date", tss=pl.col("duration_s") / 3600 * intensity**2 * 100)
+    r = runs.select("activity_id", "date", "duration_s", "avg_hr").join(
+        rest, on="date", how="left"
+    )
+    r = r.with_columns(pl.col("rhr").fill_null(settings.HR_REST))
+
+    def intensity(hr: pl.Expr) -> pl.Expr:
+        return ((hr - pl.col("rhr")) / (settings.LTHR - pl.col("rhr"))).clip(0, 1.5)
+
+    samples = (
+        streams.filter(pl.col("activity_id").is_in(r["activity_id"].implode()))
+        .sort("activity_id", "timestamp")
+        .with_columns(
+            dt=pl.col("timestamp")
+            .diff()
+            .dt.total_seconds()
+            .over("activity_id")
+            .clip(0, settings.MAX_SAMPLE_GAP_S)
+            .fill_null(0)
+        )
+        .filter(pl.col("heart_rate").is_not_null())
+        .join(r.select("activity_id", "rhr"), on="activity_id")
+        .group_by("activity_id")
+        .agg(
+            if2=(intensity(pl.col("heart_rate")) ** 2 * pl.col("dt")).sum()
+            / pl.col("dt").sum()
+        )
+        .filter(pl.col("if2").is_finite())
+    )
+    return (
+        r.join(samples, on="activity_id", how="left")
+        .with_columns(
+            if2=pl.col("if2").fill_null(intensity(pl.col("avg_hr").fill_null(med)) ** 2)
+        )
+        .select("date", tss=pl.col("duration_s") / 3600 * pl.col("if2") * 100)
+    )
 
 
-def daily_load(runs: pl.DataFrame, daily: pl.DataFrame) -> pl.DataFrame:
+def daily_load(
+    runs: pl.DataFrame,
+    streams: pl.DataFrame,
+    rest: pl.DataFrame,
+    daily: pl.DataFrame,
+) -> pl.DataFrame:
     """Pulse-TSS per calendar day: runs plus other sports (``other_hrtss`` from daily_load)."""
-    run_day = run_pulse_tss(runs).group_by("date").agg(pl.col("tss").sum())
+    run_day = (
+        run_pulse_tss(runs, streams, rest).group_by("date").agg(pl.col("tss").sum())
+    )
     return (
         daily.select("date", "other_hrtss")
         .join(run_day, on="date", how="left")

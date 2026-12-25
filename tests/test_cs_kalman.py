@@ -151,6 +151,39 @@ def test_load_counts_unusable_runs_with_a_pulse():
     assert load.load_runs(runs)["avg_hr"].to_list() == [150.0, 160.0, None]
 
 
+def test_pulse_tss_per_sample_with_daily_resting_hr():
+    day1, day2 = dt.date(2025, 1, 1), dt.date(2025, 1, 2)
+    t0 = dt.datetime(2025, 1, 1)
+    n = 3600  # one sample a second for an hour
+    lt, rest = settings.LTHR, 50.0
+    hr_at = lambda f: rest + f * (lt - rest)  # noqa: E731
+    steady = [hr_at(0.8)] * n
+    intervals = [hr_at(0.6)] * (n // 2) + [hr_at(1.0)] * (n // 2)
+    streams = pl.DataFrame(
+        {
+            "activity_id": [1] * n + [2] * n + [3] * n,
+            "timestamp": [t0 + dt.timedelta(seconds=i) for i in range(n)] * 3,
+            "heart_rate": steady + intervals + steady,
+        }
+    )
+    runs = pl.DataFrame(
+        {
+            "activity_id": [1, 2, 3, 4],
+            "date": [day1, day1, day2, day2],
+            "duration_s": [3600.0] * 4,
+            "avg_hr": [hr_at(0.8), hr_at(0.8), hr_at(0.8), hr_at(0.8)],
+        }
+    )
+    rest_df = pl.DataFrame({"date": [day2], "rhr": [60.0]})
+    tss = load.run_pulse_tss(runs, streams, rest_df)["tss"].to_list()
+    assert tss[0] == pytest.approx(64, rel=1e-3)  # IF 0.8 for an hour
+    assert tss[1] == pytest.approx(68, rel=1e-3)  # mean of 0.36 and 1.0, not 0.8^2
+    # a higher resting HR that day means a lower IF for the same pulse
+    if_day2 = (hr_at(0.8) - 60) / (lt - 60)
+    assert tss[2] == pytest.approx(100 * if_day2**2, rel=1e-3)
+    assert tss[3] == pytest.approx(tss[2])  # no samples: average pulse instead
+
+
 def _segments(n_runs=50, seed=3):
     """Raw steady segments, as hr_adjust.segment_table returns them."""
     rng = np.random.default_rng(seed)

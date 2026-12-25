@@ -73,7 +73,7 @@ class Data:
 
 
 def load_data() -> Data:
-    """Read the curated tables (streams_1s is local only)."""
+    """Read the curated tables (streams_1s and daily_wellness are local only)."""
     runs = pl.read_parquet(data_config.RUNS)
     streams = pl.read_parquet(
         data_config.STREAMS, columns=["activity_id", "timestamp", "heart_rate"]
@@ -84,6 +84,11 @@ def load_data() -> Data:
     segments = pl.read_parquet(data_config.STEADY_SEGMENTS)
     metrics = pl.read_parquet(data_config.RUN_METRICS)
     daily = pl.read_parquet(data_config.DAILY_LOAD)
+    wellness = (
+        pl.read_parquet(data_config.DAILY_WELLNESS)
+        if data_config.DAILY_WELLNESS.exists()
+        else None
+    )  # private, local only
     exclude = (
         pl.read_parquet(data_config.RACE_RESULTS)
         .filter(pl.col("label") == "exclude")["activity_id"]
@@ -92,7 +97,11 @@ def load_data() -> Data:
     return Data(
         segments=hr_adjust.segment_table(segments, runs, metrics, streams),
         max_efforts=observations.max_efforts(runs, streams, streams_1s, exclude),
-        fitness=load.daily_fitness(load.daily_load(load.load_runs(runs), daily)),
+        fitness=load.daily_fitness(
+            load.daily_load(
+                load.load_runs(runs), streams, load.resting_hr(wellness), daily
+            )
+        ),
     )
 
 

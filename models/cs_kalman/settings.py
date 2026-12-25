@@ -4,7 +4,7 @@ from data import config as data_config
 from models import config as model_config
 
 HR_MAX = float(model_config.MAX_HR)  # bpm
-HR_REST = float(data_config.RESTING_HR)  # bpm, for pulse-TSS
+HR_REST = float(data_config.RESTING_HR)  # bpm, pulse-TSS on days without a resting HR
 LTHR = float(data_config.LTHR)  # bpm
 
 # Pulse readings
@@ -48,6 +48,7 @@ MIN_EFFORT_CS = 0.5  # m/s; floor for the CS implied by an effort, so its log is
 
 # Load
 LOAD_TAU_D = 42  # days
+MAX_SAMPLE_GAP_S = 10  # a longer gap between pulse samples is a pause: count 10 s of it
 LOAD_CENTER, LOAD_SCALE = 40.0, 10.0  # mu uses (L - 40) / 10
 
 # Noise
